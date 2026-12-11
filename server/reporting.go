@@ -368,6 +368,13 @@ func (rs *rcbState) stopIntegrityLocked() {
 }
 
 func (rs *rcbState) purgeLocked() {
+	// Disabled BRCBs still collect events. Invalidate the open BufTm
+	// window too, including a timer already waiting for the model lock.
+	rs.pending = nil
+	if rs.pendTimer != nil {
+		rs.pendTimer.Stop()
+		rs.pendTimer = nil
+	}
 	rs.buffer = nil
 	rs.next = 0
 	rs.bufOverflow = false
@@ -843,19 +850,8 @@ func (rm *reportManager) resolveDataSet(ref string) ([]dsMember, bool) {
 	if !ok {
 		return nil, false
 	}
-	lnName, dsName, ok := strings.Cut(list, "$")
-	if !ok {
-		return nil, false
-	}
-	ld := rm.s.model.Device(domain)
-	if ld == nil {
-		return nil, false
-	}
-	ln := ld.Node(lnName)
-	if ln == nil || ln.DataSet(dsName) == nil {
-		return nil, false
-	}
-	return (&handler{s: rm.s}).datasetMembers(domain, list), true
+	ds := rm.s.dataset(domain, list)
+	return datasetMembers(ds), ds != nil
 }
 
 // itemValue resolves a dataset member item to its current value.

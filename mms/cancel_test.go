@@ -146,3 +146,44 @@ func TestAbortAndRejectAPDUs(t *testing.T) {
 		t.Errorf("AARE %+v, %v", res, err)
 	}
 }
+
+// pipeAssociation connects two endpoints without a server read loop so
+// a test can control exactly when the peer disconnects.
+func pipeAssociation(t *testing.T, opts Options, accept AcceptOptions) (*Conn, *ServerConn) {
+	t.Helper()
+	a, b := net.Pipe()
+	t.Cleanup(func() { a.Close(); b.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ready := make(chan error, 1)
+	var sc *ServerConn
+	go func() {
+		var err error
+		sc, err = AcceptConnOpts(b, accept)
+		ready <- err
+	}()
+	c, err := newClientConn(ctx, a, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ready; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sc.Close(); c.Close() })
+	return c, sc
+}
+
+func TestCancelReturnsOnDisconnect(t *testing.T) {
+	c, sc := pipeAssociation(t, Options{}, AcceptOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.Cancel(ctx, 42) }()
+	if _, err := sc.fr.recvMMS(); err != nil {
+		t.Fatal(err)
+	}
+	sc.Close()
+	if err := <-done; err == nil || !errors.Is(err, c.Err()) || ctx.Err() != nil {
+		t.Fatalf("Cancel returned %v, want connection error %v before timeout", err, c.Err())
+	}
+}

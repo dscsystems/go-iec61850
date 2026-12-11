@@ -240,3 +240,38 @@ func TestSelectExpiresAfterSboTimeout(t *testing.T) {
 		t.Errorf("AddCause = %s, want object-not-selected", e.AddCause)
 	}
 }
+
+func TestConcurrentControlHandlesMatchTerminations(t *testing.T) {
+	addr, srv := serveModel(t, sboCheckModel(model.CtlDirectEnhanced))
+	c := dialSel(t, addr)
+	ctx := testCtx(t)
+	finishes := make(chan func(model.AddCause), 2)
+	srv.OnControl(selRef, func(cc *server.ControlCtx) model.AddCause {
+		finishes <- cc.DeferTermination()
+		return model.AddCauseNone
+	})
+	var finish [2]func(model.AddCause)
+	var result [2]chan error
+	for i := range result {
+		co, err := c.ControlFor(ctx, selRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result[i] = make(chan error, 1)
+		go func() { result[i] <- co.Operate(ctx, mms.NewBool(i == 0)) }()
+		select {
+		case finish[i] = <-finishes:
+		case <-ctx.Done():
+			t.Fatal("operate did not reach server")
+		}
+	}
+	finish[1](model.AddCauseBlockedByProcess)
+	finish[0](model.AddCauseNone)
+	var ce *client.ControlError
+	if err := <-result[1]; !errors.As(err, &ce) || ce.AddCause != model.AddCauseBlockedByProcess {
+		t.Errorf("second operation: %v, want blocked-by-process", err)
+	}
+	if err := <-result[0]; err != nil {
+		t.Errorf("first operation: %v, want success", err)
+	}
+}

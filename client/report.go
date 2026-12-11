@@ -280,11 +280,11 @@ func (c *Client) datasetMembersForRCB(ctx context.Context, rcb *RCB) ([]mms.VarR
 		}
 	}
 	// DatSet is "LD/LN$Name"; convert to (domain, "LN$Name").
-	_, list, ok := strings.Cut(ds, "/")
+	domain, list, ok := strings.Cut(ds, "/")
 	if !ok {
 		return nil, fmt.Errorf("client: RCB dataset reference %q", ds)
 	}
-	return c.mc.GetNamedVariableListAttributes(ctx, rcb.domain, list)
+	return c.mc.GetNamedVariableListAttributes(ctx, domain, list)
 }
 
 // decodeReport interprets a flat InformationReport value list per the

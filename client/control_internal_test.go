@@ -51,3 +51,26 @@ func TestCancelStructureOmitsCheck(t *testing.T) {
 		t.Fatalf("Cancel=%v", value)
 	}
 }
+
+func TestControlNumberWrapKeepsActiveWaiter(t *testing.T) {
+	cr := newControlReports()
+	const oper = "LD/GGIO1$CO$SPCSO1$Oper"
+	const ref = "LD/GGIO1.SPCSO1"
+	num := cr.nextNumber(ref)
+	_, release, err := cr.await(oper, num)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 255 {
+		cr.nextNumber(ref)
+	}
+	if _, _, err := cr.await(oper, cr.nextNumber(ref)); err == nil {
+		t.Fatal("replaced a pending termination after ctlNum wrapped")
+	}
+	release()
+	_, release, err = cr.await(oper, num)
+	if err != nil {
+		t.Fatalf("reusing a released number: %v", err)
+	}
+	release()
+}

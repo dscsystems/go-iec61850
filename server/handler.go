@@ -255,7 +255,7 @@ func (h *handler) read(content []byte, conn *mms.ServerConn) (*asn1.Element, err
 		}
 		h.s.mu.RLock()
 		defer h.s.mu.RUnlock()
-		for _, entry := range h.datasetMembers(domain, list) {
+		for _, entry := range datasetMembers(h.s.dataset(domain, list)) {
 			results.Add(h.readOne(entry.domain, entry.item))
 		}
 	} else {
@@ -561,19 +561,19 @@ func (h *handler) getNVLAttrs(content []byte) (*asn1.Element, error) {
 	}
 	h.s.mu.RLock()
 	defer h.s.mu.RUnlock()
-	members := h.datasetMembers(domain, list)
-	if members == nil {
+	ds := h.s.dataset(domain, list)
+	if ds == nil {
 		return nil, mms.AccessObjectNonExistent
 	}
 	varList := asn1.Cons(asn1.ContextConstructed(1)) // listOfVariable [1]
-	for _, m := range members {
+	for _, m := range datasetMembers(ds) {
 		varList.Add(asn1.Cons(asn1.TagSequence,
 			asn1.Cons(asn1.ContextConstructed(0), // variableSpecification name [0]
 				domainSpecificName(m.domain, m.item)),
 		))
 	}
 	return asn1.Cons(asn1.ContextConstructed(svcGetNamedVarListAttr),
-		asn1.BoolElem(asn1.ContextPrimitive(0), false), // mmsDeletable
+		asn1.BoolElem(asn1.ContextPrimitive(0), ds.Deletable), // mmsDeletable
 		varList,
 	), nil
 }
@@ -689,8 +689,11 @@ func (h *handler) deleteNVL(content []byte) (*asn1.Element, error) {
 			if err != nil {
 				break
 			}
-			matched++
-			if h.deleteDataset(domain, list) {
+			found, removed := h.deleteDataset(domain, list)
+			if found {
+				matched++
+			}
+			if removed {
 				deleted++
 			}
 		}
@@ -704,18 +707,18 @@ func (h *handler) deleteNVL(content []byte) (*asn1.Element, error) {
 	), nil
 }
 
-func (h *handler) deleteDataset(domain, list string) bool {
+func (h *handler) deleteDataset(domain, list string) (matched, deleted bool) {
 	dev := h.s.model.Device(domain)
 	if dev == nil {
-		return false
+		return false, false
 	}
 	lnName, dsName, ok := strings.Cut(list, "$")
 	if !ok {
-		return false
+		return false, false
 	}
 	ln := dev.Node(lnName)
 	if ln == nil {
-		return false
+		return false, false
 	}
 	for i, ds := range ln.DataSets {
 		if ds.Name != dsName {
@@ -724,18 +727,18 @@ func (h *handler) deleteDataset(domain, list string) bool {
 		// IEC 61850-7-2: a configured data set cannot be deleted, nor one
 		// a control block refers to.
 		if !ds.Deletable || h.dataSetInUse(domain, lnName, dsName) {
-			return false
+			return true, false
 		}
 		ln.DataSets = append(ln.DataSets[:i], ln.DataSets[i+1:]...)
-		return true
+		return true, true
 	}
-	return false
+	return false, false
 }
 
 type dsMember struct{ domain, item string }
 
-func (h *handler) datasetMembers(domain, list string) []dsMember {
-	ld := h.s.model.Device(domain)
+func (s *Server) dataset(domain, list string) *model.DataSet {
+	ld := s.model.Device(domain)
 	if ld == nil {
 		return nil
 	}
@@ -747,7 +750,10 @@ func (h *handler) datasetMembers(domain, list string) []dsMember {
 	if ln == nil {
 		return nil
 	}
-	ds := ln.DataSet(dsName)
+	return ln.DataSet(dsName)
+}
+
+func datasetMembers(ds *model.DataSet) []dsMember {
 	if ds == nil {
 		return nil
 	}

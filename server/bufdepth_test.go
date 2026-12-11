@@ -212,3 +212,14 @@ func TestBufferedReportDepthIsNotAnRCBAttribute(t *testing.T) {
 		t.Errorf("RptID = %s, want a visible string", vals[0].Type())
 	}
 }
+
+// A replay triggered by RptEna is held until the write response. The
+// buffer may be larger than the connection's asynchronous send queue.
+func TestBufferedReplayLargerThanSendQueue(t *testing.T) {
+	const depth = 1024
+	addr, srv := startBufServer(t, brcbModel(depth))
+	got, overflow := bufferedReports(t, addr, srv, depth)
+	if got != depth || overflow {
+		t.Fatalf("replay delivered %d of %d reports, overflow=%v", got, depth, overflow)
+	}
+}

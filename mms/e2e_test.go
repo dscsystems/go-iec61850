@@ -251,3 +251,20 @@ func TestE2ERekeyOverTheWire(t *testing.T) {
 		t.Fatalf("server: %v", err)
 	}
 }
+
+func TestE2EDisconnectClosesBothAssociations(t *testing.T) {
+	f := newE2EFixture(t)
+	c, sc := pipeAssociation(t, Options{E2E: f.cli}, AcceptOptions{E2E: f.srv})
+	if !c.fr.sec.Established() || !sc.fr.sec.Established() {
+		t.Fatal("E2E handshake incomplete")
+	}
+	sc.Close() // no signed release
+	select {
+	case <-c.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("client did not observe disconnect")
+	}
+	if c.fr.sec.Established() || sc.fr.sec.Established() {
+		t.Errorf("E2E still established after disconnect: client=%v server=%v", c.fr.sec.Established(), sc.fr.sec.Established())
+	}
+}

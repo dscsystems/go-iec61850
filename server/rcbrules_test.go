@@ -420,3 +420,60 @@ func TestOperateReportsStatusChange(t *testing.T) {
 		t.Errorf("report after operate: %+v", r.Entries)
 	}
 }
+
+// A disabled BRCB still collects changes. GI flushes any pending window
+// before sending its own report, so it must be the first report after a purge.
+func TestBRCBPurgeDiscardsPendingWindow(t *testing.T) {
+	for _, attr := range []string{"PurgeBuf", "DatSet"} {
+		t.Run(attr, func(t *testing.T) {
+			addr, srv := startServer(t)
+			c := dialDemo(t, addr)
+			write := func(name string, v *mms.Value) {
+				t.Helper()
+				if err := writeRCB(t, c, brcb, name, v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			trg := model.TrgDataChange | model.TrgGI
+			write("TrgOps", trg.Value())
+			write("BufTm", mms.NewUint32(60000))
+			setStVal(srv, "SPCSO1", true)
+			if attr == "DatSet" {
+				if err := c.CreateDataSet(testCtx(t), demoLD+"/LLN0.Other", []client.DataSetEntry{
+					{Ref: member("SPCSO2"), FC: model.ST},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				write(attr, mms.NewVisibleString(demoLD+"/LLN0$Other"))
+			} else {
+				write(attr, mms.NewBool(true))
+			}
+			ch, _ := subscribe(t, c, brcbRef, trg, model.OptReasonCode, 0)
+			write("GI", mms.NewBool(true))
+			if r := nextReport(t, ch); len(r.Entries) == 0 || r.Entries[0].Reason != model.ReasonGI {
+				t.Fatalf("stale report after %s: %+v", attr, r.Entries)
+			}
+		})
+	}
+}
+
+func TestReportDataSetInDifferentDevice(t *testing.T) {
+	m := simpleIO(t)
+	m.Devices = append(m.Devices, &model.LogicalDevice{Name: "OtherLD", Nodes: []*model.LogicalNode{
+		{Name: "LLN0", DataSets: []*model.DataSet{{Name: "Events", Entries: []model.FCDA{
+			{Ref: member("SPCSO2"), FC: model.ST},
+		}}}},
+	}})
+	addr, _ := startServerWith(t, m)
+	c := dialDemo(t, addr)
+	if err := writeRCB(t, c, urcb, "DatSet", mms.NewVisibleString("OtherLD/LLN0$Events")); err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := subscribe(t, c, urcbRef, model.TrgGI, model.OptReasonCode, 0)
+	if err := writeRCB(t, c, urcb, "GI", mms.NewBool(true)); err != nil {
+		t.Fatal(err)
+	}
+	if r := nextReport(t, ch); len(r.Entries) != 1 || r.Entries[0].Ref != member("SPCSO2") {
+		t.Fatalf("wrong dataset members: %+v", r.Entries)
+	}
+}
