@@ -252,6 +252,15 @@ func TestDeleteDataSetRules(t *testing.T) {
 	if err := c.CreateDataSet(ctx, "simpleIOGenericIO/LLN0.Dyn2", members); err != nil {
 		t.Fatal(err)
 	}
+	for _, tc := range []struct {
+		list      string
+		deletable bool
+	}{{"LLN0$Events", false}, {"LLN0$Dyn1", true}} {
+		_, got, err := c.MMS().GetNamedVariableListMembers(ctx, demoLD, tc.list)
+		if err != nil || got != tc.deletable {
+			t.Errorf("%s deletable=%v, err=%v, want %v", tc.list, got, err, tc.deletable)
+		}
+	}
 	if err := c.DeleteDataSet(ctx, "simpleIOGenericIO/LLN0.Dyn1"); err != nil {
 		t.Errorf("deleting a data set the client made: %v", err)
 	}
@@ -263,8 +272,8 @@ func TestDeleteDataSetRules(t *testing.T) {
 	if err := c.DeleteDataSet(ctx, "simpleIOGenericIO/LLN0.Dyn2"); !errors.Is(err, mms.ErrNotDeleted) {
 		t.Errorf("deleting a data set a report uses: %v, want ErrNotDeleted", err)
 	}
-	if err := c.DeleteDataSet(ctx, "simpleIOGenericIO/LLN0.Nope"); err == nil {
-		t.Error("deleting a data set that does not exist succeeded")
+	if err := c.DeleteDataSet(ctx, "simpleIOGenericIO/LLN0.Nope"); !errors.Is(err, mms.AccessObjectNonExistent) {
+		t.Errorf("deleting a missing dataset: %v, want object-non-existent", err)
 	}
 }
 

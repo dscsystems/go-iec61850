@@ -45,17 +45,26 @@ func (c *Client) LastApplError() (LastApplError, bool) {
 // returned to the caller.
 type controlReports struct {
 	mu        sync.Mutex
-	last      map[string]LastApplError // by CntrlObj, "LD/LN$CO$DO$Oper"
-	latest    LastApplError            // the most recent of any object
+	numbers   map[model.ObjectReference]uint8 // shared by all handles for an object
+	last      map[string]LastApplError        // by CntrlObj, "LD/LN$CO$DO$Oper"
+	latest    LastApplError                   // the most recent of any object
 	hasLatest bool
 	waiters   map[string]chan model.AddCause // CommandTermination awaited, by terminationKey
 }
 
 func newControlReports() *controlReports {
 	return &controlReports{
+		numbers: make(map[model.ObjectReference]uint8),
 		last:    make(map[string]LastApplError),
 		waiters: make(map[string]chan model.AddCause),
 	}
+}
+
+func (cr *controlReports) nextNumber(ref model.ObjectReference) uint8 {
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	cr.numbers[ref]++
+	return cr.numbers[ref]
 }
 
 // terminationKey names one operate: the Oper variable and its ctlNum.
@@ -146,17 +155,21 @@ func (cr *controlReports) lastApplErrorFor(cntrlObj string, ctlNum uint8) model.
 // await registers interest in the CommandTermination of the operate of
 // oper ("LD/LN$CO$DO$Oper") with ctlNum. It must be called before the
 // operate is sent; the returned func releases the registration.
-func (cr *controlReports) await(oper string, ctlNum uint8) (<-chan model.AddCause, func()) {
+func (cr *controlReports) await(oper string, ctlNum uint8) (<-chan model.AddCause, func(), error) {
 	key := terminationKey(oper, ctlNum)
-	ch := make(chan model.AddCause, 1)
 	cr.mu.Lock()
+	defer cr.mu.Unlock()
+	// The counter can wrap while a previous command is still executing.
+	if _, busy := cr.waiters[key]; busy {
+		return nil, nil, fmt.Errorf("client: still awaiting termination of %s", key)
+	}
+	ch := make(chan model.AddCause, 1)
 	cr.waiters[key] = ch
-	cr.mu.Unlock()
 	return ch, func() {
 		cr.mu.Lock()
 		if cr.waiters[key] == ch {
 			delete(cr.waiters, key)
 		}
 		cr.mu.Unlock()
-	}
+	}, nil
 }

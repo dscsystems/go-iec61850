@@ -25,6 +25,13 @@ import (
 // saturated and the report was dropped.
 var ErrReportQueueFull = errors.New("mms: unconfirmed queue full")
 
+// An outbound report is either one live PDU or a place in the queue
+// reserved for the reports held until a confirmed response is sent.
+type outboundReport struct {
+	pdu  []byte
+	held chan [][]byte
+}
+
 // ServerConn is one accepted MMS association on the server side. It reads
 // confirmed requests and dispatches them to a Handler, sending the
 // responses the handler returns. It is used by the server package; most
@@ -38,10 +45,8 @@ type ServerConn struct {
 	Password     string // ACSE authentication value presented by the client
 	Peer         net.Addr
 
-	unconf       chan []byte // async queue for unconfirmed PDUs (reports)
-	closeOnce    sync.Once
-	unconfMu     sync.Mutex // serializes enqueue with queue closure
-	unconfClosed bool
+	unconf    chan outboundReport // async queue for unconfirmed PDUs (reports)
+	closeOnce sync.Once
 
 	// MaxPDU is the negotiated maximum MMS PDU size in octets (the
 	// localDetail of the Initiate exchange). Nothing this end sends may
@@ -58,6 +63,7 @@ type ServerConn struct {
 	inReq  bool
 	before [][]byte
 	after  [][]byte
+	held   chan [][]byte
 
 	// Called and Calling are the ACSE identities from the client's AARQ: who
 	// it addressed and who it claims to be. A client that fills in Called is
@@ -394,7 +400,7 @@ func acceptConn(raw net.Conn, tr io.ReadWriteCloser, opts AcceptOptions) (*Serve
 		fr: &framing{cotp: ct, mmsContext: negotiatedCtx.MMS, acseContext: negotiatedCtx.ACSE}, raw: raw,
 		Password: password, Peer: raw.RemoteAddr(),
 		MaxPDU:  int(answer.LocalDetail),
-		unconf:  make(chan []byte, 512),
+		unconf:  make(chan outboundReport, 512),
 		Called:  identityFromACSE(areq.Called),
 		Calling: identityFromACSE(areq.Calling),
 
@@ -505,16 +511,29 @@ func clampInitiate(want, proposed InitiateRequest) InitiateRequest {
 }
 
 func (sc *ServerConn) pumpUnconfirmed() {
-	for pdu := range sc.unconf {
-		sc.writeMu.Lock()
-		err := sc.sendLocked(pdu)
-		sc.writeMu.Unlock()
-		if err != nil {
-			// A client that cannot take a report is gone as far as the
-			// stream is concerned: closing the transport ends the
-			// association rather than leaving it to queue and drop.
-			sc.raw.Close()
+	done := sc.ctx().Done()
+	defer sc.stop() // wake a waiting request on writer failure
+	for {
+		var report outboundReport
+		select {
+		case <-done:
 			return
+		case report = <-sc.unconf:
+		}
+		pdus := [][]byte{report.pdu}
+		if report.held != nil {
+			// Wait outside writeMu so the response can go first.
+			select {
+			case pdus = <-report.held:
+			case <-done:
+				return
+			}
+		}
+		for _, pdu := range pdus {
+			if err := sc.send(pdu); err != nil {
+				sc.raw.Close()
+				return
+			}
 		}
 	}
 }
@@ -635,7 +654,7 @@ func (sc *ServerConn) handleConfirmed(content []byte, h Handler) error {
 	}
 	sc.beginRequest()
 	resp, herr := h.Handle(req)
-	before, after := sc.endRequest()
+	before, after, held := sc.endRequest()
 	for _, pdu := range before {
 		if err := sc.send(pdu); err != nil {
 			return err
@@ -655,9 +674,14 @@ func (sc *ServerConn) handleConfirmed(content []byte, h Handler) error {
 	if err != nil {
 		return err
 	}
-	// Queued behind the response, in order with any earlier reports.
-	for _, pdu := range after {
-		sc.enqueue(pdu)
+	// Transfer the whole replay in order. Only the serving goroutine
+	// waits for the writer, after the handler has released the model lock.
+	if held != nil {
+		select {
+		case held <- after:
+		case <-sc.ctx().Done():
+			return net.ErrClosed
+		}
 	}
 	return nil
 }
@@ -672,29 +696,13 @@ func (sc *ServerConn) beginRequest() {
 	sc.reqMu.Unlock()
 }
 
-func (sc *ServerConn) endRequest() (before, after [][]byte) {
+func (sc *ServerConn) endRequest() (before, after [][]byte, held chan [][]byte) {
 	sc.reqMu.Lock()
 	defer sc.reqMu.Unlock()
 	sc.inReq = false
-	before, after = sc.before, sc.after
-	sc.before, sc.after = nil, nil
-	return before, after
-}
-
-// hold keeps pdu for the request in progress, reporting false when there
-// is none. first selects the list sent ahead of the response.
-func (sc *ServerConn) hold(pdu []byte, first bool) bool {
-	sc.reqMu.Lock()
-	defer sc.reqMu.Unlock()
-	if !sc.inReq {
-		return false
-	}
-	if first {
-		sc.before = append(sc.before, pdu)
-	} else {
-		sc.after = append(sc.after, pdu)
-	}
-	return true
+	before, after, held = sc.before, sc.after, sc.held
+	sc.before, sc.after, sc.held = nil, nil, nil
+	return
 }
 
 func (sc *ServerConn) sendError(invokeID uint32, herr error) error {
@@ -762,10 +770,7 @@ func errorClassChoice(err error) (tagNum uint32, value int64) {
 // time the request takes.
 func (sc *ServerConn) SendUnconfirmed(service *asn1.Element) error {
 	pdu := asn1.Cons(tagUnconfirmed, service).Encode()
-	if sc.hold(pdu, false) {
-		return nil
-	}
-	return sc.enqueue(pdu)
+	return sc.queueReport(pdu, false)
 }
 
 // SendUnconfirmedFirst is SendUnconfirmed for a PDU that must precede the
@@ -774,28 +779,43 @@ func (sc *ServerConn) SendUnconfirmed(service *asn1.Element) error {
 // request it behaves as SendUnconfirmed.
 func (sc *ServerConn) SendUnconfirmedFirst(service *asn1.Element) error {
 	pdu := asn1.Cons(tagUnconfirmed, service).Encode()
-	if sc.hold(pdu, true) {
-		return nil
-	}
-	return sc.enqueue(pdu)
+	return sc.queueReport(pdu, true)
 }
 
-func (sc *ServerConn) enqueue(pdu []byte) error {
-	sc.unconfMu.Lock()
-	defer sc.unconfMu.Unlock()
-	if sc.unconfClosed {
+func (sc *ServerConn) queueReport(pdu []byte, first bool) error {
+	sc.reqMu.Lock()
+	defer sc.reqMu.Unlock()
+	if sc.ctx().Err() != nil {
 		return net.ErrClosed
 	}
+	if !sc.inReq {
+		return sc.enqueue(outboundReport{pdu: pdu})
+	}
+	if first {
+		sc.before = append(sc.before, pdu)
+		return nil
+	}
+	// Reserve a single slot before accepting the first held PDU. This
+	// reports saturation to the caller and keeps later live updates behind
+	// the entire replay, even when it exceeds the queue capacity.
+	if sc.held == nil {
+		held := make(chan [][]byte)
+		if err := sc.enqueue(outboundReport{held: held}); err != nil {
+			return err
+		}
+		sc.held = held
+	}
+	sc.after = append(sc.after, pdu)
+	return nil
+}
+
+func (sc *ServerConn) enqueue(report outboundReport) error {
 	select {
-	case sc.unconf <- pdu:
+	case sc.unconf <- report:
+		return nil
 	default:
-		// The report is dropped rather than stalling the server, which is the
-		// buffer-overflow condition the protocol already models. Reporting it
-		// lets a buffered RCB set BufOvfl so the client learns it missed
-		// entries; callers that ignore the error keep the previous behaviour.
 		return ErrReportQueueFull
 	}
-	return nil
 }
 
 func (sc *ServerConn) send(pdu []byte) error {
@@ -822,12 +842,13 @@ func (sc *ServerConn) sendLocked(pdu []byte) error {
 // Close closes the transport and stops the unconfirmed writer.
 func (sc *ServerConn) Close() error {
 	sc.closeOnce.Do(func() {
-		sc.unconfMu.Lock()
-		sc.unconfClosed = true
-		close(sc.unconf)
-		sc.unconfMu.Unlock()
 		sc.ev.localClose.Store(true)
+		// Stop the writer and any pending handoff together.
 		sc.stop()
+		if sc.fr != nil && sc.fr.sec != nil {
+			// Also release the identifier when the transport ended abruptly.
+			sc.fr.sec.Close()
+		}
 		// Closed without being served: nothing else reports its end.
 		if !sc.ev.serving.Load() {
 			sc.emitClosed(net.ErrClosed)
@@ -885,7 +906,7 @@ func acceptE2E(raw net.Conn, ct *cotp.Conn, sres *session.AcceptResult, cp prese
 	sc := &ServerConn{
 		fr: r.fr, raw: raw, Peer: raw.RemoteAddr(),
 		MaxPDU:  int(answer.LocalDetail),
-		unconf:  make(chan []byte, 512),
+		unconf:  make(chan outboundReport, 512),
 		Called:  identityFromACSE(areq.Called),
 		Calling: identityFromACSE(areq.Calling),
 	}

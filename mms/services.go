@@ -264,20 +264,34 @@ func (c *Conn) Write(ctx context.Context, domain string, items []string, values 
 		return nil, err
 	}
 	// Write-Response ::= SEQUENCE OF CHOICE { failure [0] DataAccessError, success [1] NULL }
-	var results []error
+	results := make([]error, 0, len(items))
 	inner := asn1.NewDecoder(content)
 	for inner.More() {
+		if len(results) == len(items) {
+			return nil, fmt.Errorf("mms: more write results than requested items (%d)", len(items))
+		}
 		tag, c, err := inner.ReadTLV()
 		if err != nil {
 			return nil, err
 		}
 		switch tag {
 		case asn1.ContextPrimitive(0): // failure
-			code, _ := asn1.DecodeUint(c)
-			results = append(results, DataAccessError(code))
-		default: // success [1] NULL
+			// All DataAccessError codes fit in one INTEGER octet.
+			if len(c) != 1 || c[0] > byte(AccessObjectValueInvalid) {
+				return nil, fmt.Errorf("mms: invalid DataAccessError in write result %d", len(results))
+			}
+			results = append(results, DataAccessError(c[0]))
+		case asn1.ContextPrimitive(1): // success [1] NULL
+			if len(c) != 0 {
+				return nil, fmt.Errorf("mms: nonempty NULL in write result %d", len(results))
+			}
 			results = append(results, nil)
+		default:
+			return nil, fmt.Errorf("mms: unexpected tag %v in write result %d", tag, len(results))
 		}
+	}
+	if len(results) != len(items) {
+		return nil, fmt.Errorf("mms: got %d write results for %d items", len(results), len(items))
 	}
 	return results, nil
 }

@@ -204,7 +204,10 @@ func (co *ControlObject) doOperate(ctx context.Context, value *mms.Value, p *con
 	// the termination cannot arrive unobserved.
 	var term <-chan model.AddCause
 	if co.model.Enhanced() {
-		ch, release := co.c.ctl.await(co.domain+"/"+co.do+"$Oper", num)
+		ch, release, err := co.c.ctl.await(co.domain+"/"+co.do+"$Oper", num)
+		if err != nil {
+			return &ControlError{Stage: "operate", Err: err}
+		}
 		defer release()
 		term = ch
 	}
@@ -262,7 +265,7 @@ func (co *ControlObject) beginSequence() uint8 {
 	co.mu.Lock()
 	defer co.mu.Unlock()
 	if !co.inSeq {
-		co.ctlNum++
+		co.ctlNum = co.c.ctl.nextNumber(co.ref)
 		co.inSeq = true
 	}
 	return co.ctlNum

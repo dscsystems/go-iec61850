@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,7 +214,15 @@ func TestTLSHybridCompatibility(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expectNegotiated(t, c, s, tls.VersionTLS12, tls.CurveP256)
+		// Native mode fixes the version. The preference among the
+		// profile's permitted curves can change across Go releases.
+		state, cerr, serr := probeTLS(c, s)
+		if cerr != nil || serr != nil {
+			t.Fatalf("handshake failed: client: %v; server: %v", cerr, serr)
+		}
+		if state.Version != tls.VersionTLS12 || !slices.Contains(iec62351.Curves, state.CurveID) {
+			t.Fatalf("negotiated %s/%s, want TLS 1.2 and one of %v", tls.VersionName(state.Version), state.CurveID, iec62351.Curves)
+		}
 		// A TLS 1.3-only peer is refused, in either role.
 		c13, s13 := peers(tls.VersionTLS13, tls.CurveP256)
 		expectRefused(t, c13, s, noSharedVersion)

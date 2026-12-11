@@ -2,6 +2,7 @@ package mms
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dscsystems/go-iec61850/asn1"
 )
@@ -109,5 +110,43 @@ func TestNilHandlerIsInert(t *testing.T) {
 	c.handleUnconfirmed(reportPDU("LLN0$RP$urcb01", 1))
 	if got != 1 {
 		t.Fatalf("handler ran %d times, want 1", got)
+	}
+}
+
+func TestHeldReportsPrecedeLiveUpdates(t *testing.T) {
+	c, sc := pipeAssociation(t, Options{}, AcceptOptions{})
+	values := make(chan int64, 3)
+	c.OnInformationReport(func(ir *InformationReport) {
+		values <- ir.Values[0].Int64()
+	})
+	send := func(v int32) {
+		t.Helper()
+		service := asn1.Cons(asn1.ContextConstructed(unconfInformationReport),
+			asn1.Cons(asn1.ContextConstructed(1), objectName("LD0", "RPT")),
+			asn1.Cons(asn1.ContextConstructed(0), DataElement(NewInt32(v))))
+		if err := sc.SendUnconfirmed(service); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc.beginRequest()
+	send(1)
+	send(2)
+	_, after, held := sc.endRequest()
+	send(3) // a live change while the response is being written
+	timeout := time.After(3 * time.Second)
+	select {
+	case held <- after:
+	case <-timeout:
+		t.Fatal("writer did not accept the held reports")
+	}
+	for want := int64(1); want <= 3; want++ {
+		select {
+		case got := <-values:
+			if got != want {
+				t.Fatalf("received %d, want %d", got, want)
+			}
+		case <-timeout:
+			t.Fatalf("missing report %d", want)
+		}
 	}
 }

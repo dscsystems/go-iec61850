@@ -300,6 +300,7 @@ func newClientConn(ctx context.Context, raw net.Conn, opts Options) (*Conn, erro
 			return nil, err
 		}
 		if err := handshakeDone(); err != nil {
+			fr.sec.Close()
 			return nil, err
 		}
 		return startConn(raw, fr, logger, negotiated, responding, opts), nil
@@ -576,6 +577,10 @@ func (c *Conn) Negotiated() InitiateRequest { return c.negotiate }
 
 func (c *Conn) readLoop() {
 	defer close(c.readerDone)
+	if c.fr.sec != nil {
+		// A dropped transport skips the signed release exchange.
+		defer c.fr.sec.Close()
+	}
 	for {
 		pdu, err := c.fr.recvMMS()
 		if err != nil {
@@ -740,9 +745,18 @@ func (c *Conn) failAll(err error) {
 	c.state = StateClosed
 	pending := c.pending
 	c.pending = make(map[uint32]chan result)
+	cancels := c.cancels
+	c.cancels = nil
 	c.mu.Unlock()
 	for _, ch := range pending {
 		ch <- result{err: err}
+	}
+	for _, ch := range cancels {
+		// A response may already be buffered while Cancel is returning.
+		select {
+		case ch <- err:
+		default:
+		}
 	}
 }
 
