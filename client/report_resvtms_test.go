@@ -15,9 +15,11 @@ import (
 )
 
 // recordingPeer accepts every write and records it as "attr=value"; with
-// ed1 set it has no ResvTms, as an Edition 1 server.
+// ed1 set it has no ResvTms, as an Edition 1 server. A non-zero refuse is
+// its answer to a ResvTms write, on a ResvTms it does serve.
 type recordingPeer struct {
 	ed1    bool
+	refuse mms.DataAccessError
 	mu     sync.Mutex
 	writes []string
 }
@@ -37,6 +39,9 @@ func (h *recordingPeer) Handle(req *mms.Request) (*asn1.Element, error) {
 	attr := item[strings.LastIndexByte(item, '$')+1:]
 	if attr == "ResvTms" && h.ed1 {
 		return asn1.Cons(asn1.ContextConstructed(5), asn1.UintElem(asn1.ContextPrimitive(0), uint64(mms.AccessObjectNonExistent))), nil
+	}
+	if attr == "ResvTms" && h.refuse != 0 {
+		return asn1.Cons(asn1.ContextConstructed(5), asn1.UintElem(asn1.ContextPrimitive(0), uint64(h.refuse))), nil
 	}
 	h.mu.Lock()
 	h.writes = append(h.writes, attr+"="+value.String())
@@ -116,6 +121,20 @@ func TestEnableReportingReservesBRCBWithResvTms(t *testing.T) {
 			enableBRCB(t, dialPeer(t, peer), tc.resvTms)
 			if got := peer.recorded(); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("writes = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A server that serves ResvTms but refuses the write as mistyped, as
+// iec61850-rust does, still has its block enabled, without a reservation.
+func TestEnableReportingBRCBRefusingResvTmsType(t *testing.T) {
+	for _, code := range []mms.DataAccessError{mms.AccessTypeInconsistent, mms.AccessTypeUnsupported} {
+		t.Run(code.Error(), func(t *testing.T) {
+			peer := &recordingPeer{refuse: code}
+			enableBRCB(t, dialPeer(t, peer), 0)
+			if got, want := peer.recorded(), []string{"RptEna=true", "RptEna=false"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("writes = %q, want %q", got, want)
 			}
 		})
 	}

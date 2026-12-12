@@ -347,7 +347,8 @@ func (c *Client) releaseRCB(ctx context.Context, rcb *RCB) {
 }
 
 // noResvTms reports whether a ResvTms write failed because the block has
-// no writable ResvTms: an Ed1 server, or one whose ResvTms is fixed by
+// no writable ResvTms: an Ed1 server, one that serves ResvTms and then
+// refuses its own type (iec61850-rust), or one whose ResvTms is fixed by
 // configuration. Reporting then goes ahead without a reservation.
 func noResvTms(err error) bool {
 	var dae mms.DataAccessError
@@ -356,7 +357,8 @@ func noResvTms(err error) bool {
 	}
 	switch dae {
 	case mms.AccessObjectNonExistent, mms.AccessObjectUndefined, mms.AccessInvalidAddress,
-		mms.AccessObjectAccessUnsupported, mms.AccessObjectAccessDenied:
+		mms.AccessObjectAccessUnsupported, mms.AccessObjectAccessDenied,
+		mms.AccessTypeInconsistent, mms.AccessTypeUnsupported:
 		return true
 	}
 	return false
