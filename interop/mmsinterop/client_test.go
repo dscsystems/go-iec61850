@@ -264,6 +264,34 @@ func urcbRef(t *testing.T, c *client.Client, ld string) model.ObjectReference {
 
 // The fixture URCB: its configuration as the SCL gives it, and a general
 // interrogation that reports both dataset members with reason GI.
+// The buffered block is reserved, enabled and released. No reports are
+// awaited: not every peer sends them on a BRCB.
+func TestClient_BRCB_Enable(t *testing.T) {
+	forEachPeer(t, "ied-server", func(t *testing.T, s stack) {
+		c, ld := dialPeer(t, s)
+		ctx := ctxT(t)
+		names, err := c.MMS().GetNameList(ctx, mms.ClassNamedVariable, ld)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst := "brcb01"
+		if !slices.Contains(names, "LLN0$BR$"+inst) {
+			inst = "brcb0101"
+		}
+		rcb, err := c.GetRCB(ctx, model.ObjectReference(ld+"/LLN0.BR."+inst))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub, err := c.EnableReporting(ctx, rcb, func(*client.Report) {})
+		if err != nil {
+			t.Fatalf("EnableReporting: %v", err)
+		}
+		if err := sub.Disable(ctx); err != nil {
+			t.Errorf("Disable: %v", err)
+		}
+	})
+}
+
 func TestClient_URCB_GI(t *testing.T) {
 	forEachPeer(t, "ied-server", func(t *testing.T, s stack) {
 		c, ld := dialPeer(t, s)
