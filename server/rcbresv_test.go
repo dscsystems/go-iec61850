@@ -155,3 +155,24 @@ func TestNoResvTmsFreesOnDisconnect(t *testing.T) {
 		t.Errorf("after the owner left: %d, want the block free", code)
 	}
 }
+
+// ResvTms 0 from the client a released BRCB is kept for gives the block up
+// at once, without taking it again as other writes do.
+func TestResvTmsZeroReleasesKeptBlock(t *testing.T) {
+	s := New(resvModel())
+	a, other := peer("10.0.0.7"), peer("10.0.0.8")
+	if code := rcbWrite(s, brcb2, "ResvTms", mms.NewInt16(60), a); code != 0xff {
+		t.Fatalf("setting ResvTms: %d", code)
+	}
+	s.reports.disableConn(a)
+	back := peer("10.0.0.7")
+	if code := rcbWrite(s, brcb2, "ResvTms", mms.NewInt16(0), back); code != 0xff {
+		t.Fatalf("releasing ResvTms: %d", code)
+	}
+	if got := rcbAttr(s, brcb2, "Owner").Bytes(); len(got) != 0 {
+		t.Errorf("Owner after ResvTms 0 = %x, want empty", got)
+	}
+	if code := rcbWrite(s, brcb2, "TrgOps", model.TrgGI.Value(), other); code != 0xff {
+		t.Errorf("another client after the release: %d, want the block free", code)
+	}
+}

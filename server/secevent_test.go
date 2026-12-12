@@ -97,7 +97,9 @@ func TestEventsAssociationLifecycle(t *testing.T) {
 		t.Fatalf("established %+v", est)
 	}
 	s := closed.Session
-	if s == nil || s.Reason == "" || s.Requests < 1 || s.OctetsIn == 0 || s.OctetsOut == 0 || s.Duration <= 0 {
+	// A loopback session can end within one tick of a coarse clock
+	// (Windows), so a zero Duration is valid; a negative one is not.
+	if s == nil || s.Reason == "" || s.Requests < 1 || s.OctetsIn == 0 || s.OctetsOut == 0 || s.Duration < 0 {
 		t.Fatalf("summary %+v", s)
 	}
 	if st := srv.SecurityStats(); st.ByKind[secevent.KindConnAccepted] != 1 {

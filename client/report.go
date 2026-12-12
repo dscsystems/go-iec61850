@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -29,6 +30,21 @@ type RCB struct {
 	// ResyncEntryID, when set on a buffered RCB before EnableReporting,
 	// requests delivery of buffered reports after this EntryID.
 	ResyncEntryID []byte
+
+	// ResvTms is a buffered RCB's reservation time in seconds (IEC 61850-7-2
+	// Ed2): how long the server keeps the block, and the reports it buffers,
+	// for this client's address after the association is lost. GetRCB reads
+	// it; -1 there means the configuration reserves the block. Before
+	// enabling a buffered RCB, EnableReporting writes it, or DefaultResvTms
+	// when it is 0, so a short reconnect finds the block and its buffer
+	// still held for this client. A negative value is not written. Servers
+	// without ResvTms (Ed1) are enabled without a reservation.
+	ResvTms int16
+
+	// Owner is the address of the client that holds the block (IEC 61850-8-1
+	// Ed2: four octets for IPv4, sixteen for IPv6), as GetRCB read it. It is
+	// empty when the block is free or the server does not report it.
+	Owner []byte
 
 	domain string
 	item   string // "LN$RP$name"
@@ -96,6 +112,14 @@ func (c *Client) GetRCB(ctx context.Context, ref model.ObjectReference) (*RCB, e
 	if v, err := read("BufTm"); err == nil {
 		rcb.BufTm = uint32(v.Uint64())
 	}
+	if rcb.Buffered {
+		if v, err := read("ResvTms"); err == nil {
+			rcb.ResvTms = int16(v.Int64())
+		}
+	}
+	if v, err := read("Owner"); err == nil {
+		rcb.Owner = append([]byte(nil), v.Bytes()...)
+	}
 	return rcb, nil
 }
 
@@ -124,6 +148,10 @@ type ReportEntry struct {
 	Value  *mms.Value
 }
 
+// DefaultResvTms is the reservation time, in seconds, EnableReporting
+// writes to a buffered RCB whose ResvTms is 0.
+const DefaultResvTms = 60
+
 // ReportSubscription is an active report subscription. Several may be live
 // on one connection at a time; each holds its own report handler, released
 // by Disable.
@@ -135,14 +163,16 @@ type ReportSubscription struct {
 	mu       sync.Mutex // serialises Disable
 	removed  bool       // the handler is unregistered
 	disabled bool       // RptEna false was written
-	released bool       // Resv false was written, or there is nothing to release
+	released bool       // the reservation was released, or there is nothing to release
+	reserved bool       // EnableReporting wrote a BRCB's ResvTms
 }
 
 // EnableReporting configures and enables the report control block, then
 // delivers decoded reports to cb until the subscription is disabled. The
 // RCB's OptFlds, TrgOps, BufTm and IntgPd are written to the server if
-// non-zero. An unbuffered RCB is reserved first; if enabling then fails,
-// the reservation is released again.
+// non-zero. The RCB is reserved first: an unbuffered one with Resv, a
+// buffered one with ResvTms (see RCB.ResvTms) where the server has it. If
+// enabling then fails, the reservation is released again.
 //
 // Several report control blocks may be enabled concurrently on one
 // connection; each subscription keeps its own callback and receives only
@@ -157,11 +187,25 @@ func (c *Client) EnableReporting(ctx context.Context, rcb *RCB, cb func(*Report)
 	// Learn the dataset members so report entries can be labelled.
 	members, _ := c.datasetMembersForRCB(ctx, rcb)
 
-	// Reserve the RCB (unbuffered) and push configuration.
+	// Reserve the RCB and push configuration.
+	reserved := false
 	if !rcb.Buffered {
 		if err := c.writeRCB(ctx, rcb, "Resv", mms.NewBool(true)); err != nil {
 			return nil, err
 		}
+		reserved = true
+	} else if tms := rcb.ResvTms; tms >= 0 {
+		if tms == 0 {
+			tms = DefaultResvTms
+		}
+		switch err := c.writeRCB(ctx, rcb, "ResvTms", mms.NewInt16(tms)); {
+		case err == nil:
+			reserved = true
+		case !noResvTms(err):
+			return nil, err
+		}
+	}
+	if reserved {
 		defer func() {
 			if err != nil {
 				c.releaseRCB(ctx, rcb)
@@ -212,7 +256,7 @@ func (c *Client) EnableReporting(ctx context.Context, rcb *RCB, cb func(*Report)
 		remove()
 		return nil, err
 	}
-	return &ReportSubscription{c: c, rcb: rcb, remove: remove}, nil
+	return &ReportSubscription{c: c, rcb: rcb, remove: remove, reserved: reserved, released: !reserved}, nil
 }
 
 // TriggerGI requests a general interrogation: the server sends a report
@@ -222,10 +266,12 @@ func (c *Client) TriggerGI(ctx context.Context, rcb *RCB) error {
 }
 
 // Disable turns the report control block off, releases the reservation
-// EnableReporting took on an unbuffered one, and unregisters the
+// EnableReporting took (Resv false, or ResvTms 0 so the server does not
+// keep a buffered block for this client), and unregisters the
 // subscription's callback, which stops receiving reports even if the
-// writes to the server fail. A write that fails is retried by the next
-// Disable; once both have succeeded, Disable does nothing.
+// writes to the server fail. The release is sent only once the block is
+// off, as a server refuses it while enabled. A write that fails is retried
+// by the next Disable; once both have succeeded, Disable does nothing.
 func (s *ReportSubscription) Disable(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -241,10 +287,8 @@ func (s *ReportSubscription) Disable(ctx context.Context) error {
 			s.disabled = true
 		}
 	}
-	if !s.released {
-		if s.rcb.Buffered {
-			s.released = true
-		} else if rerr := s.c.writeRCB(ctx, s.rcb, "Resv", mms.NewBool(false)); rerr == nil {
+	if s.disabled && !s.released {
+		if rerr := s.c.releaseReservation(ctx, s.rcb); rerr == nil {
 			s.released = true
 		} else if err == nil {
 			err = rerr
@@ -253,12 +297,37 @@ func (s *ReportSubscription) Disable(ctx context.Context) error {
 	return err
 }
 
-// releaseRCB gives up the reservation of an unbuffered RCB after a failed
-// enable. It is best effort, and runs even when ctx is what failed.
+// releaseReservation gives up the reservation EnableReporting took: Resv false on an
+// unbuffered RCB, ResvTms 0 on a buffered one.
+func (c *Client) releaseReservation(ctx context.Context, rcb *RCB) error {
+	if rcb.Buffered {
+		return c.writeRCB(ctx, rcb, "ResvTms", mms.NewInt16(0))
+	}
+	return c.writeRCB(ctx, rcb, "Resv", mms.NewBool(false))
+}
+
+// releaseRCB gives up the reservation after a failed enable. It is best
+// effort, and runs even when ctx is what failed.
 func (c *Client) releaseRCB(ctx context.Context, rcb *RCB) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	c.writeRCB(ctx, rcb, "Resv", mms.NewBool(false))
+	c.releaseReservation(ctx, rcb)
+}
+
+// noResvTms reports whether a ResvTms write failed because the block has
+// no writable ResvTms: an Ed1 server, or one whose ResvTms is fixed by
+// configuration. Reporting then goes ahead without a reservation.
+func noResvTms(err error) bool {
+	var dae mms.DataAccessError
+	if !errors.As(err, &dae) {
+		return false
+	}
+	switch dae {
+	case mms.AccessObjectNonExistent, mms.AccessObjectUndefined, mms.AccessInvalidAddress,
+		mms.AccessObjectAccessUnsupported, mms.AccessObjectAccessDenied:
+		return true
+	}
+	return false
 }
 
 func (c *Client) writeRCB(ctx context.Context, rcb *RCB, attr string, v *mms.Value) error {

@@ -27,45 +27,55 @@ func (h *explicitReservationPeer) Handle(req *mms.Request) (*asn1.Element, error
 	if req.Service != 5 {
 		return nil, &mms.ServiceError{Rejected: true, Class: 1, Code: 1}
 	}
-	d := asn1.NewDecoder(req.Content)
-	variables, err := d.Expect(asn1.ContextConstructed(0))
+	item, value, err := writeRequest(req)
 	if err != nil {
 		return nil, err
 	}
-	data, err := d.Expect(asn1.ContextConstructed(0))
-	if err != nil {
-		return nil, err
-	}
-	entry, err := asn1.NewDecoder(variables).Expect(asn1.TagSequence)
-	if err != nil {
-		return nil, err
-	}
-	spec, err := asn1.NewDecoder(entry).Expect(asn1.ContextConstructed(0))
-	if err != nil {
-		return nil, err
-	}
-	name, err := asn1.NewDecoder(spec).Expect(asn1.ContextConstructed(1))
-	if err != nil {
-		return nil, err
-	}
-	nd := asn1.NewDecoder(name)
-	if _, err = nd.Expect(asn1.TagVisibleString); err != nil {
-		return nil, err
-	}
-	item, err := nd.Expect(asn1.TagVisibleString)
-	if err != nil {
-		return nil, err
-	}
-	value, err := mms.DecodeData(asn1.NewDecoder(data))
-	if err != nil {
-		return nil, err
-	}
-	if strings.HasSuffix(string(item), "$Resv") {
+	if strings.HasSuffix(item, "$Resv") {
 		h.reserved.Store(value.Bool())
 	} else if !h.reserved.Load() {
 		return asn1.Cons(asn1.ContextConstructed(5), asn1.UintElem(asn1.ContextPrimitive(0), uint64(mms.AccessObjectAccessDenied))), nil
 	}
 	return asn1.Cons(asn1.ContextConstructed(5), asn1.Prim(asn1.ContextPrimitive(1), nil)), nil
+}
+
+// writeRequest decodes a one-item MMS Write request: the item name and the
+// value written.
+func writeRequest(req *mms.Request) (string, *mms.Value, error) {
+	d := asn1.NewDecoder(req.Content)
+	variables, err := d.Expect(asn1.ContextConstructed(0))
+	if err != nil {
+		return "", nil, err
+	}
+	data, err := d.Expect(asn1.ContextConstructed(0))
+	if err != nil {
+		return "", nil, err
+	}
+	entry, err := asn1.NewDecoder(variables).Expect(asn1.TagSequence)
+	if err != nil {
+		return "", nil, err
+	}
+	spec, err := asn1.NewDecoder(entry).Expect(asn1.ContextConstructed(0))
+	if err != nil {
+		return "", nil, err
+	}
+	name, err := asn1.NewDecoder(spec).Expect(asn1.ContextConstructed(1))
+	if err != nil {
+		return "", nil, err
+	}
+	nd := asn1.NewDecoder(name)
+	if _, err = nd.Expect(asn1.TagVisibleString); err != nil {
+		return "", nil, err
+	}
+	item, err := nd.Expect(asn1.TagVisibleString)
+	if err != nil {
+		return "", nil, err
+	}
+	value, err := mms.DecodeData(asn1.NewDecoder(data))
+	if err != nil {
+		return "", nil, err
+	}
+	return string(item), value, nil
 }
 
 func TestEnableReportingReservesBeforeConfiguration(t *testing.T) {
