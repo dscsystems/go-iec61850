@@ -217,10 +217,12 @@ on a URCB. On a BRCB it writes `ResvTms` (`rcb.ResvTms` seconds, or
 `client.DefaultResvTms` when that is 0), so an Ed2 server keeps the block
 and its buffer for this client's address through a short reconnect, instead
 of letting another client take them. A negative `ResvTms` skips that write.
-On a server without `ResvTms` (Ed1), the block is enabled without a
-reservation. `Disable` releases the reservation (`Resv` false or
-`ResvTms` 0). `GetRCB` also reads the block's `ResvTms` and `Owner` (the
-address of the client holding it).
+`ResvTms` is written only where `GetRCB` could read it: on a server without
+`ResvTms` (Ed1), the block is enabled without a reservation. `Disable`
+releases the reservation (`Resv` false or `ResvTms` 0). `GetRCB` reads all
+of a block's attributes in one request (falling back to one read per
+attribute when the server refuses that), `ResvTms` and `Owner` (the address
+of the client holding it) included.
 
 The report callback runs on the connection's reader goroutine and **must
 not block** — hand heavy work to your own goroutine.
