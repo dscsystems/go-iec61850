@@ -146,6 +146,15 @@ func (rm *reportManager) onRCBWrite(domain, item, attr string, v *mms.Value, con
 		}
 		return
 	}
+	// ResvTms 0 from the client a released BRCB is still kept for gives the
+	// reservation up: the block is free at once. It does not take the block
+	// again, as any other write would.
+	if attr == "ResvTms" && v.Int64() == 0 && rs.owner == nil {
+		rs.stopResvTimerLocked()
+		rs.resvIP = nil
+		rs.syncResvLocked()
+		return
+	}
 	// Writing a block reserves it for the writer (IEC 61850-7-2 implicit
 	// reservation), so a second client cannot reconfigure or take it.
 	if rs.owner == nil {
@@ -352,6 +361,8 @@ func (rm *reportManager) disableLocked(rs *rcbState) {
 	rm.flushPendingLocked(rs)
 	rs.enabled = false
 	rs.conn = nil
+	// A block disabled because its association ended reads disabled too.
+	rs.setAttr("RptEna", mms.NewBool(false))
 	rs.stopIntegrityLocked()
 	// A buffered block keeps buffering for whoever enables it next; the
 	// reservation of an unbuffered block lasts until released.
