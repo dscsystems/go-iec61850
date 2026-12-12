@@ -37,14 +37,20 @@ type RCB struct {
 	// it; -1 there means the configuration reserves the block. Before
 	// enabling a buffered RCB, EnableReporting writes it, or DefaultResvTms
 	// when it is 0, so a short reconnect finds the block and its buffer
-	// still held for this client. A negative value is not written. Servers
-	// without ResvTms (Ed1) are enabled without a reservation.
+	// still held for this client. A negative value is not written, nor is
+	// ResvTms on a block where GetRCB could not read it: servers without
+	// ResvTms (Ed1) are enabled without a reservation.
 	ResvTms int16
 
 	// Owner is the address of the client that holds the block (IEC 61850-8-1
 	// Ed2: four octets for IPv4, sixteen for IPv6), as GetRCB read it. It is
 	// empty when the block is free or the server does not report it.
 	Owner []byte
+
+	// hasResvTms is set when GetRCB could read ResvTms. Only then does
+	// EnableReporting write it: an Ed1 server has none, and may answer the
+	// write with an error that would fail the whole enable.
+	hasResvTms bool
 
 	domain string
 	item   string // "LN$RP$name"
@@ -75,18 +81,43 @@ func (c *Client) GetRCB(ctx context.Context, ref model.ObjectReference) (*RCB, e
 	domain, item := rcbRefToMMS(ref)
 	rcb := &RCB{Ref: ref, domain: domain, item: item, Buffered: strings.Contains(item, "$BR$")}
 
+	// All attributes are read in one request: a block costs one round trip,
+	// and an attribute the server lacks (ResvTms and Owner on Ed1) comes back
+	// as a per-item access error. A server that refuses the multi-item read,
+	// or answers it with the wrong number of results, is read one attribute
+	// at a time instead.
+	attrs := []string{"RptID", "DatSet", "ConfRev", "OptFlds", "TrgOps", "IntgPd", "BufTm", "Owner"}
+	if rcb.Buffered {
+		attrs = append(attrs, "ResvTms")
+	}
+	items := make([]string, len(attrs))
+	for i, attr := range attrs {
+		items[i] = item + "$" + attr
+	}
+	var all map[string]*mms.Value
+	if vals, err := c.mc.Read(ctx, domain, items...); err == nil && len(vals) == len(attrs) {
+		all = make(map[string]*mms.Value, len(attrs))
+		for i, attr := range attrs {
+			all[attr] = vals[i]
+		}
+	}
+
 	read := func(attr string) (*mms.Value, error) {
-		vals, err := c.mc.Read(ctx, domain, item+"$"+attr)
-		if err != nil {
-			return nil, err
+		v, ok := all[attr]
+		if !ok {
+			vals, err := c.mc.Read(ctx, domain, item+"$"+attr)
+			if err != nil {
+				return nil, err
+			}
+			if len(vals) == 0 {
+				return nil, fmt.Errorf("client: RCB attribute %s missing", attr)
+			}
+			v = vals[0]
 		}
-		if len(vals) == 0 {
-			return nil, fmt.Errorf("client: RCB attribute %s missing", attr)
-		}
-		if code, isErr := vals[0].AccessError(); isErr {
+		if code, isErr := v.AccessError(); isErr {
 			return nil, code
 		}
-		return vals[0], nil
+		return v, nil
 	}
 
 	v, err := read("RptID")
@@ -115,6 +146,7 @@ func (c *Client) GetRCB(ctx context.Context, ref model.ObjectReference) (*RCB, e
 	if rcb.Buffered {
 		if v, err := read("ResvTms"); err == nil {
 			rcb.ResvTms = int16(v.Int64())
+			rcb.hasResvTms = true
 		}
 	}
 	if v, err := read("Owner"); err == nil {
@@ -194,7 +226,7 @@ func (c *Client) EnableReporting(ctx context.Context, rcb *RCB, cb func(*Report)
 			return nil, err
 		}
 		reserved = true
-	} else if tms := rcb.ResvTms; tms >= 0 {
+	} else if tms := rcb.ResvTms; tms >= 0 && rcb.hasResvTms {
 		if tms == 0 {
 			tms = DefaultResvTms
 		}
