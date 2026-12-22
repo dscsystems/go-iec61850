@@ -76,9 +76,10 @@ jobs:
   # The same commands built with the OpenSSL TLS engine (build tag openssl,
   # package iec62351/ossltls), which adds the IEC 62351-4 native-mode suite
   # crypto/tls lacks (TLS_DHE_RSA_WITH_AES_128_GCM_SHA256). cgo needs a
-  # native toolchain, so each platform builds on its own runner. On Linux and
-  # macOS OpenSSL is linked statically, so the binaries need no libssl or
-  # Homebrew. MSYS2 ships only import libraries for OpenSSL, so the Windows
+  # native toolchain, so each platform builds on its own runner. macOS has no
+  # such build: a missing runner there would hold up the whole
+  # release. On Linux OpenSSL is linked statically, so the binaries need no
+  # libssl. MSYS2 ships only import libraries for OpenSSL, so the Windows
   # archive carries the OpenSSL DLLs next to the executables.
   build-openssl:
     strategy:
@@ -88,7 +89,6 @@ jobs:
           # 22.04: glibc 2.35, so the binaries run on any newer distribution.
           - { os: ubuntu-22.04, goos: linux, goarch: amd64 }
           - { os: ubuntu-22.04-arm, goos: linux, goarch: arm64 }
-          - { os: macos-15, goos: darwin, goarch: arm64 }
           - { os: windows-latest, goos: windows, goarch: amd64 }
     runs-on: ${{ matrix.os }}
     defaults:
@@ -115,10 +115,6 @@ jobs:
             linux)
               sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
               libdir="/usr/lib/$(gcc -dumpmachine)"; incdir=/usr/include; extra="-ldl -pthread" ;;
-            darwin)
-              brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
-              prefix="$(brew --prefix openssl@3)"
-              libdir="$prefix/lib"; incdir="$prefix/include"; extra="" ;;
             windows)
               # Go runs gcc and pkg-config as Windows programs: pin MSYS2's
               # (the image also has Strawberry Perl's). MSYS2's OpenSSL
@@ -174,7 +170,6 @@ jobs:
           bin=dist/ied-client
           case "${{ matrix.goos }}" in
             linux) deps=$(ldd "$bin") ;;
-            darwin) deps=$(otool -L "$bin") ;;
             windows) bin=dist/ied-client.exe ;;
           esac
           if [ "${{ matrix.goos }}" = "windows" ]; then
