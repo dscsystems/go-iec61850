@@ -18,12 +18,12 @@ COPY . .
 # Pre-build libiec61850 into the image so `docker run` is fast.
 ENV WORK=/opt/interop-work
 RUN mkdir -p "$WORK" \
-    && git clone --depth 1 --branch v1.6.2 https://github.com/mz-automation/libiec61850.git "$WORK/libiec61850" \
+    && git clone --depth 1 --branch v1.6.3 https://github.com/mz-automation/libiec61850.git "$WORK/libiec61850" \
     && make -C "$WORK/libiec61850" -j"$(nproc)" examples \
     && make -C "$WORK/libiec61850/examples/server_example_logging" \
     && make -C "$WORK/libiec61850/examples/iec61850_client_example_log"
 # The security build (mbedtls, R-GOOSE/R-SV, TLS); run.sh builds the peer.
-RUN git clone --depth 1 --branch v1.6.2 https://github.com/mz-automation/libiec61850.git "$WORK/libiec61850-sec" \
+RUN git clone --depth 1 --branch v1.6.3 https://github.com/mz-automation/libiec61850.git "$WORK/libiec61850-sec" \
     && curl -sSL https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v3.6.0.tar.gz \
        | tar xz -C "$WORK/libiec61850-sec/third_party/mbedtls" \
     && cmake -S "$WORK/libiec61850-sec" -B "$WORK/libiec61850-sec/cbuild" -DBUILD_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release \

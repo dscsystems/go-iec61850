@@ -21,7 +21,7 @@
 # the interop Dockerfile.
 #
 # Environment:
-#   LIBIEC61850_REF  git ref to build (default v1.6.2; v1.6 is a branch and moves)
+#   LIBIEC61850_REF  git ref to build (default v1.6.3; v1.6 is a branch and moves)
 #   WORK             build/cache directory (default ./.interop-work)
 #   MBEDTLS_REF      mbedtls release for the security build (default 3.6.0,
 #                    the version libiec61850 expects)
@@ -32,7 +32,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${WORK:-$REPO_ROOT/.interop-work}"
-REF="${LIBIEC61850_REF:-v1.6.2}"
+REF="${LIBIEC61850_REF:-v1.6.3}"
 LIB="$WORK/libiec61850"
 
 mkdir -p "$WORK"
@@ -202,7 +202,11 @@ IEC61850_LIBIEC_LTRK_ICD="$LTRK_ICD" \
 
 echo
 echo "== security: R-GOOSE and R-SV (IEC 61850-90-5) both ways =="
-IEC61850_C_RSESSION_PEER="$PEER" \
+# 1.6.3 changed how the receiver reads the APDU length; tell the tests when
+# the source built is older.
+BEFORE_163=
+grep -q asduPayloadLength "$SEC/src/r_session/r_session.c" || BEFORE_163=1
+IEC61850_C_RSESSION_PEER="$PEER" IEC61850_C_RSESSION_BEFORE_163="$BEFORE_163" \
   go test "$REPO_ROOT/rsession/..." -run 'Interop' -v
 
 echo

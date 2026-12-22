@@ -45,6 +45,11 @@ type Config struct {
 	// Version is the protocol version sent, 1 or 2 (2 when 0). Both are
 	// accepted on receipt. Version 1 cannot carry encryption.
 	Version int
+	// APDUOnlyLength sends APDU lengths that do not count the length field
+	// itself (see SPDU.APDUOnlyLength). libiec61850 up to 1.6.2 receives
+	// only that form, and 1.6.3 and later only the default one. Both are
+	// accepted on receipt.
+	APDUOnlyLength bool
 
 	// AllowUnsecured accepts SPDUs that carry no key. By default they are
 	// refused: a receiver that holds keys expects its publishers to use
@@ -316,7 +321,8 @@ func (s *Session) Send(si SessionID, payloads ...Payload) error {
 	// sees them increase.
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
-	spdu := &SPDU{SI: si, Number: s.number.Load(), Version: uint16(s.cfg.Version), Payloads: payloads}
+	spdu := &SPDU{SI: si, Number: s.number.Load(), Version: uint16(s.cfg.Version), Payloads: payloads,
+		APDUOnlyLength: s.cfg.APDUOnlyLength}
 	b, err := Marshal(spdu, key, nil)
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +161,58 @@ func TestTamperingDetected(t *testing.T) {
 	b := unhex(t, libiecHMAC128)
 	if _, err := Unmarshal(b[:len(b)-18], store(t, Key{ID: 1, Material: testKey, Sig: SigHMACSHA256_128})); !errors.Is(err, ErrAuthentication) {
 		t.Errorf("stripped signature: %v", err)
+	}
+}
+
+// The APDU length counts its own field, or not, throughout an SPDU; both
+// forms are read, whatever the number of elements.
+func TestAPDULengthForms(t *testing.T) {
+	first := []byte{0x61, 0x03, 0x80, 0x01, 0x41}
+	for _, payloads := range [][]Payload{
+		{{Type: PayloadGOOSE, AppID: 0x3001, APDU: first}},
+		{
+			{Type: PayloadGOOSE, AppID: 0x3001, APDU: first},
+			{Type: PayloadGOOSE, AppID: 0x3002, Simulation: true, APDU: []byte{0x61, 0x00}},
+			{Type: PayloadSV, AppID: 0x4001, APDU: []byte{0x60, 0x01, 0x00}},
+		},
+		// Read as counting its field, the second APPID (6) passes for a
+		// length that fits; the payload type gives it away.
+		{
+			{Type: PayloadGOOSE, AppID: 1, APDU: first},
+			{Type: PayloadGOOSE, AppID: 6, APDU: []byte{0x61, 0x00}},
+		},
+	} {
+		for _, alone := range []bool{false, true} {
+			b, err := Marshal(&SPDU{SI: SIGOOSE, Payloads: payloads, APDUOnlyLength: alone}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := len(first) + 2
+			if alone {
+				want = len(first)
+			}
+			// 2 + 2 + 2 + 10 + 11 + 4 octets precede the first element.
+			if got := int(b[35])<<8 | int(b[36]); got != want {
+				t.Errorf("APDU length %d on the wire, want %d", got, want)
+			}
+			out, err := Unmarshal(b, nil)
+			if err != nil {
+				t.Errorf("%d elements, APDU only %v: %v", len(payloads), alone, err)
+				continue
+			}
+			if out.APDUOnlyLength != alone || !reflect.DeepEqual(out.Payloads, payloads) {
+				t.Errorf("%d elements, APDU only %v: decoded %+v", len(payloads), alone, out)
+			}
+		}
+	}
+
+	big := &SPDU{SI: SIGOOSE, Payloads: []Payload{{Type: PayloadGOOSE, APDU: make([]byte, 0xFFFE)}}}
+	if _, err := Marshal(big, nil, nil); err == nil {
+		t.Error("an APDU length over 16 bits was encoded")
+	}
+	big.APDUOnlyLength = true
+	if _, err := Marshal(big, nil, nil); err != nil {
+		t.Errorf("APDU of 65534 octets: %v", err)
 	}
 }
 

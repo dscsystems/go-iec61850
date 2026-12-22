@@ -81,18 +81,25 @@ func waitListening(t *testing.T, addr string) {
 }
 
 // Our client, under the profile, against libiec61850's TLS server: the
-// server knows the example client certificate, and we verify the
-// server's chain to the example root.
+// server knows our client certificate, and we verify the server's chain
+// to the example root. The example client certificate expired in 2022,
+// which libiec61850 refuses from 1.6.3 on, so one issued here takes the
+// place of the file the server loads.
 func TestInteropClientToLibiecTLSServer(t *testing.T) {
 	bin := os.Getenv("IEC61850_C_TLS_SERVER")
 	if bin == "" {
 		t.Skip("set IEC61850_C_TLS_SERVER to libiec61850's tls_server_example")
 	}
 	src := filepath.Join(certsDir(t), "tls_server_example")
-	cliSrc := filepath.Join(certsDir(t), "tls_client_example")
 	work := t.TempDir()
 	copyFiles(t, work, filepath.Join(src, "server_CA1_1.key"), filepath.Join(src, "server_CA1_1.pem"),
-		filepath.Join(src, "root_CA1.pem"), filepath.Join(src, "client_CA1_1.pem"), filepath.Join(src, "client_CA1_2.pem"))
+		filepath.Join(src, "root_CA1.pem"), filepath.Join(src, "client_CA1_2.pem"))
+	cliRSA, err := rsaKey(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := newCA(t, "scada-ca").issue(t, "go-client", cliRSA)
+	writePEM(t, filepath.Join(work, "client_CA1_1.pem"), "CERTIFICATE", id.Certificate[0])
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -105,10 +112,6 @@ func TestInteropClientToLibiecTLSServer(t *testing.T) {
 	addr := "127.0.0.1:3782"
 	waitListening(t, addr)
 
-	id, err := tls.LoadX509KeyPair(filepath.Join(cliSrc, "client_CA1_1.pem"), filepath.Join(cliSrc, "client_CA1_1.key"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	roots := x509.NewCertPool()
 	roots.AddCert(loadPEMCert(t, filepath.Join(src, "root_CA1.pem")))
 	cfg, err := iec62351.ClientConfig(iec62351.Options{Certificates: []tls.Certificate{id}, Roots: roots, ServerName: "server1"})
@@ -147,19 +150,25 @@ func TestInteropLibiecTLSClientToServer(t *testing.T) {
 	work := t.TempDir()
 	copyFiles(t, work, filepath.Join(src, "root_CA1.pem"))
 
-	// The C client loads client.crt and client.key from its directory.
+	// The C client loads its certificate and key from its directory, as
+	// client.crt and client.key up to libiec61850 1.6.2 and as
+	// client_CA1_1.pem and client_CA1_1.key from 1.6.3 on.
 	auth := newCA(t, "scada-ca")
 	cliRSA, err := rsaKey(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cliCert, _ := auth.issue(t, "c-client", cliRSA)
-	writePEM(t, filepath.Join(work, "client.crt"), "CERTIFICATE", cliCert.Certificate[0])
+	for _, name := range []string{"client.crt", "client_CA1_1.pem"} {
+		writePEM(t, filepath.Join(work, name), "CERTIFICATE", cliCert.Certificate[0])
+	}
 	keyDER, err := x509.MarshalPKCS8PrivateKey(cliRSA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writePEM(t, filepath.Join(work, "client.key"), "PRIVATE KEY", keyDER)
+	for _, name := range []string{"client.key", "client_CA1_1.key"} {
+		writePEM(t, filepath.Join(work, name), "PRIVATE KEY", keyDER)
+	}
 
 	id, err := tls.LoadX509KeyPair(filepath.Join(src, "server_CA1_1.pem"), filepath.Join(src, "server_CA1_1.key"))
 	if err != nil {

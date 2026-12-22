@@ -457,12 +457,14 @@ every IED's GOOSE addressing is missing.
 
 ### Where the references disagree
 
-The session protocol is checked against libiec61850 1.6 and Wireshark's
+The session protocol is checked against libiec61850 1.6.3 and Wireshark's
 R-GOOSE dissector. They disagree on the header length fields, the SPDU
 length and the APDU length; the package doc of `rsession` says which each
-side is taken from and what is accepted on receipt. libiec61850's own
-HMAC-SHA256-256 SPDUs are malformed (a 16 in the length octet before a
-32-octet MAC) and are refused.
+side is taken from and what is accepted on receipt. The APDU length sent
+counts its own field, as libiec61850 1.6.3 expects; receivers built on
+1.6.2 or earlier need `Config.APDUOnlyLength`. The HMAC-SHA256-256 SPDUs
+of libiec61850 before 1.6.3 are malformed (a 16 in the length octet before
+a 32-octet MAC) and are refused.
 
 ## Verification
 
@@ -475,7 +477,7 @@ HMAC-SHA256-256 SPDUs are malformed (a 16 in the length octet before a
   `smpMod`, a GSSE and an R-GOOSE control block, and the full `Services`
   set. `scl/edition_test.go` is its conformance test.
 - `interop/run.sh` runs both directions against
-  [libiec61850](https://github.com/mz-automation/libiec61850) v1.6, which
+  [libiec61850](https://github.com/mz-automation/libiec61850) v1.6.3, which
   implements Edition 2 and the R-GOOSE/R-SV profiles: MMS, and, against a
   build with mbedtls, R-GOOSE and R-SV in every security mode both sides
   implement and MMS over TLS. The coverage table is in

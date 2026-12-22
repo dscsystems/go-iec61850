@@ -696,6 +696,11 @@ rx, _ := rsession.Open(rsession.Config{
 stop, _ := goose.NewSubscriber(rx).Subscribe(goose.Filter{GoCbRef: ref}, handle)
 ```
 
+A receiver built on libiec61850 1.6.2 or earlier needs
+`Config.APDUOnlyLength` in the publisher's session: it reads the APDU length
+as the APDU alone, where 1.6.3 and this library's default count the length
+field too. Both forms are accepted on receipt.
+
 The keys can come from a GDOI key server (package `gdoi`, IEC 62351-9)
 instead of the application:
 
