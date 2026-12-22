@@ -64,11 +64,12 @@ func e2eClientAssociate(ct *cotp.Conn, opts Options, init InitiateRequest) (*fra
 	}
 	aarq := acse.BuildAARQ(e2e.OIDE2EMMSContext, called.toACSE(), calling.toACSE(),
 		[][]byte{e2eosi.AssoReq(presentation.ContextE2E, hs)})
-	cp := presentation.BuildCPE2E(presentation.DefaultCallingPSel, presentation.DefaultCalledPSel, aarq)
+	sels := resolveSelectors(opts)
+	cp := presentation.BuildCPE2E(sels.callingPSel, sels.calledPSel, aarq)
 	fr := &framing{cotp: ct, mmsContext: presentation.ContextMMS, acseContext: presentation.ContextACSE,
 		e2eContext: presentation.ContextE2E, sec: assoc, alarmDiag: cfg.Policy.AlarmDiagnostic, edition: cfg.Policy.Edition}
 
-	cpaUserData, err := session.ConnectClientExt(ct, nil, nil, cp, true)
+	cpaUserData, err := session.ConnectClientExt(ct, sels.callingSSel, sels.calledSSel, cp, true)
 	var refused *session.RefusedError
 	if errors.As(err, &refused) {
 		aare, perr := presentation.ParseCPRUserData(refused.UserData)

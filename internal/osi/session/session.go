@@ -76,6 +76,12 @@ var ErrAborted = errors.New("session: connection aborted by the peer")
 
 func (e *AbortedError) Is(target error) bool { return target == ErrAborted }
 
+// Default session selectors used by common IEC 61850 stacks.
+var (
+	DefaultCallingSSEL = []byte{0x00, 0x01}
+	DefaultCalledSSEL  = []byte{0x00, 0x01}
+)
+
 // ConnectClient sends a CONNECT SPDU carrying userData (the presentation
 // CP PDU) and returns the user data from the peer's ACCEPT SPDU.
 func ConnectClient(t Transport, callingSSEL, calledSSEL, userData []byte) ([]byte, error) {

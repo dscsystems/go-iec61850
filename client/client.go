@@ -242,10 +242,38 @@ func WithE2E(cfg *e2e.ClientConfig) Option { return func(o *mms.Options) { o.E2E
 // requires WithTLS unless cfg.AllowWithoutTLS.
 func WithAProfile(cfg *aprofile.Config) Option { return func(o *mms.Options) { o.AProfile = cfg } }
 
-// WithAEIdentity sets the called and calling ACSE identities (AP-title and
-// AE-qualifier) of the association.
+// WithAEIdentity sets the called (remote) and calling (local) ACSE
+// identities (AP-title, AE-qualifier, and optional invocation IDs) of the
+// association.
 func WithAEIdentity(called, calling mms.ACSEIdentity) Option {
 	return func(o *mms.Options) { o.Called, o.Calling = called, calling }
+}
+
+// WithPSelectors sets the called (remote) and calling (local) presentation
+// selectors sent in the CP PDU. Pass nil for either to keep the default
+// ({0x00, 0x00, 0x00, 0x01}); pass an empty non-nil slice to omit it.
+func WithPSelectors(called, calling []byte) Option {
+	return func(o *mms.Options) {
+		o.CalledPSelector, o.CallingPSelector = called, calling
+	}
+}
+
+// WithSSelectors sets the called (remote) and calling (local) session
+// selectors sent in the session CONNECT SPDU. Pass nil for either to keep
+// the default ({0x00, 0x01}); pass an empty non-nil slice to omit it.
+func WithSSelectors(called, calling []byte) Option {
+	return func(o *mms.Options) {
+		o.CalledSSelector, o.CallingSSelector = called, calling
+	}
+}
+
+// WithTSelectors sets the called (remote) and calling (local) transport
+// selectors (TSAPs) sent in the COTP CR TPDU. Pass nil for either to keep
+// the default ({0x00, 0x01}); pass an empty non-nil slice to omit it.
+func WithTSelectors(called, calling []byte) Option {
+	return func(o *mms.Options) {
+		o.CalledTSelector, o.CallingTSelector = called, calling
+	}
 }
 
 // WithKeepAlive configures TCP keep-alive.
