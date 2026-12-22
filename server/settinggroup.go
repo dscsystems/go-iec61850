@@ -54,6 +54,7 @@ func newSGManager(ld *model.LogicalDevice, numOfSG uint8, resvTms int, now func(
 		sgAttrs := map[string]*model.DataAttribute{}
 		seAttrs := map[string]*model.DataAttribute{}
 		for _, do := range ln.Objects {
+			completeSGPairs(do)
 			collectSGAttrs(model.ObjectReference(ln.Name+"."+do.Name), do, sgAttrs, seAttrs)
 		}
 		for path, sg := range sgAttrs {
@@ -79,6 +80,51 @@ func newSGManager(ld *model.LogicalDevice, numOfSG uint8, resvTms int, now func(
 	m.sgcb = buildSGCB(numOfSG, m.resvTms, now())
 	lln0.Objects = append(lln0.Objects, m.sgcb)
 	return m
+}
+
+// completeSGPairs gives every setting both its SG and its SE attribute. IEC
+// 61850-7-3 defines a setting under both constraints, but SCL can declare it
+// only once: attribute names are unique within a DOType. Without the
+// counterpart an SG setting could not be edited, and an SE one would have no
+// active value.
+func completeSGPairs(do *model.DataObject) {
+	has := func(name string, fc model.FC) bool {
+		for _, a := range do.Attributes {
+			if a.Name == name && a.FC == fc {
+				return true
+			}
+		}
+		return false
+	}
+	var attrs []*model.DataAttribute
+	for _, a := range do.Attributes {
+		attrs = append(attrs, a)
+		switch {
+		case a.FC == model.SG && !has(a.Name, model.SE):
+			attrs = append(attrs, cloneWithFC(a, model.SE))
+		case a.FC == model.SE && !has(a.Name, model.SG):
+			attrs = append(attrs, cloneWithFC(a, model.SG))
+		}
+	}
+	do.Attributes = attrs
+	for _, sub := range do.Objects {
+		completeSGPairs(sub)
+	}
+}
+
+// cloneWithFC copies an attribute and everything below it under another
+// functional constraint.
+func cloneWithFC(a *model.DataAttribute, fc model.FC) *model.DataAttribute {
+	c := *a
+	c.FC, c.FCName = fc, ""
+	if a.Value != nil {
+		c.Value = a.Value.Clone()
+	}
+	c.Children = nil
+	for _, child := range a.Children {
+		c.Children = append(c.Children, cloneWithFC(child, fc))
+	}
+	return &c
 }
 
 func collectSGAttrs(path model.ObjectReference, do *model.DataObject, sg, se map[string]*model.DataAttribute) {

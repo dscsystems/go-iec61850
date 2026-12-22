@@ -21,7 +21,7 @@
 # the interop Dockerfile.
 #
 # Environment:
-#   LIBIEC61850_REF  git ref to build (default v1.6)
+#   LIBIEC61850_REF  git ref to build (default v1.6.2; v1.6 is a branch and moves)
 #   WORK             build/cache directory (default ./.interop-work)
 #   MBEDTLS_REF      mbedtls release for the security build (default 3.6.0,
 #                    the version libiec61850 expects)
@@ -32,7 +32,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${WORK:-$REPO_ROOT/.interop-work}"
-REF="${LIBIEC61850_REF:-v1.6}"
+REF="${LIBIEC61850_REF:-v1.6.2}"
 LIB="$WORK/libiec61850"
 
 mkdir -p "$WORK"

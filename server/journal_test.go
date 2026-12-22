@@ -271,3 +271,18 @@ func TestLogIntegrityPeriod(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// Logs names a device's log once, though the log control block and the
+// server's journal list both do.
+func TestLogs(t *testing.T) {
+	_, c := startLogServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	refs, err := c.Logs(ctx, logLD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 1 || refs[0] != logRef {
+		t.Fatalf("Logs = %v, want [%s]", refs, logRef)
+	}
+}

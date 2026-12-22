@@ -10,13 +10,13 @@ import (
 	"time"
 )
 
-// A Triangle MicroWorks SCADA Data Gateway (5.0.2) answers an association
-// it does not authenticate with a session REFUSE whose CPR carries an
-// A-ABORT (abort-source provider, abort-diagnostic authentication-failure)
-// instead of an AARE. Captured from the device.
+// Some servers answer an association they do not authenticate with a
+// session REFUSE whose CPR carries an A-ABORT (abort-source provider,
+// abort-diagnostic authentication-failure) instead of an AARE. Captured from
+// such a server.
 const (
-	tmwCC     = "0300001611d00001000400c0010ac1020001c2020001"
-	tmwRefuse = "0300003602f0800c2d322b023028a5123007800100810251013007800100810251018a0100610f300d020101a0086406800101810105"
+	abortCC     = "0300001611d00001000400c0010ac1020001c2020001"
+	abortRefuse = "0300003602f0800c2d322b023028a5123007800100810251013007800100810251018a0100610f300d020101a0086406800101810105"
 )
 
 func TestRefusalCarryingAbort(t *testing.T) {
@@ -31,7 +31,7 @@ func TestRefusalCarryingAbort(t *testing.T) {
 			return
 		}
 		defer c.Close()
-		for _, reply := range []string{tmwCC, tmwRefuse} {
+		for _, reply := range []string{abortCC, abortRefuse} {
 			if readTPKT(c) != nil {
 				return
 			}

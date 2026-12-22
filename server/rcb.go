@@ -151,13 +151,22 @@ func buildRCBObject(ld *model.LogicalDevice, ln *model.LogicalNode, rc *model.Re
 	attr := func(name string, v *mms.Value) *model.DataAttribute {
 		return &model.DataAttribute{Name: name, FC: fc, Kind: v.Type(), Value: v}
 	}
+	// typed also names the basic type, which gives the attribute's declared
+	// integer width.
+	typed := func(name, bType string, v *mms.Value) *model.DataAttribute {
+		a := attr(name, v)
+		a.BType = bType
+		return a
+	}
 	// An empty RptID is kept empty: it means "use the control block's
 	// reference", which is resolved when a report is sent (rptIDOf).
 	if rc.Buffered {
 		// BRCB layout (IEC 61850-8-1): buffered reports carry EntryID and
 		// TimeofEntry, so those option bits are always set. Owner names the
 		// client holding the block, and is the only way a client learns
-		// that, so it has to exist even while the block is unreserved.
+		// that, so it has to exist even while the block is unreserved. The
+		// order matters: clients read the block as one structure and some
+		// decode it by position.
 		optFlds |= model.OptEntryID | model.OptTimeOfEntry | model.OptBufOvfl
 		return &model.DataObject{Name: instName, Attributes: []*model.DataAttribute{
 			attr("RptID", mms.NewVisibleString(rc.RptID)),
@@ -166,15 +175,15 @@ func buildRCBObject(ld *model.LogicalDevice, ln *model.LogicalNode, rc *model.Re
 			attr("ConfRev", mms.NewUint32(rc.ConfRev)),
 			attr("OptFlds", optFlds.Value()),
 			attr("BufTm", mms.NewUint32(rc.BufTime)),
-			attr("SqNum", mms.NewUint16(0)),
+			typed("SqNum", "INT16U", mms.NewUint16(0)),
 			attr("TrgOps", trgOps.Value()),
 			attr("IntgPd", mms.NewUint32(rc.IntgPd)),
 			attr("GI", mms.NewBool(false)),
 			attr("PurgeBuf", mms.NewBool(false)),
-			attr("Owner", mms.NewOctetString(nil)),
 			attr("EntryID", mms.NewOctetString(make([]byte, 8))),
 			attr("TimeofEntry", mms.NewBinaryTime(time.Date(1984, 1, 1, 0, 0, 0, 0, time.UTC))),
-			attr("ResvTms", mms.NewInt16(0)),
+			typed("ResvTms", "INT16", mms.NewInt16(0)),
+			attr("Owner", mms.NewOctetString(nil)),
 		}}
 	}
 	return &model.DataObject{Name: instName, Attributes: []*model.DataAttribute{
@@ -185,7 +194,7 @@ func buildRCBObject(ld *model.LogicalDevice, ln *model.LogicalNode, rc *model.Re
 		attr("ConfRev", mms.NewUint32(rc.ConfRev)),
 		attr("OptFlds", optFlds.Value()),
 		attr("BufTm", mms.NewUint32(rc.BufTime)),
-		attr("SqNum", mms.NewUint8(0)),
+		typed("SqNum", "INT8U", mms.NewUint8(0)),
 		attr("TrgOps", trgOps.Value()),
 		attr("IntgPd", mms.NewUint32(rc.IntgPd)),
 		attr("GI", mms.NewBool(false)),

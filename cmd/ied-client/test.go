@@ -314,9 +314,11 @@ func (t *tester) discover() discovery {
 			d.rcbRef = model.ObjectReference(d.domain + "/" + parts[0] + ".RP." + parts[2])
 		case d.sgcbRef == "" && len(parts) == 4 && parts[1] == "SP" && parts[2] == "SGCB":
 			d.sgcbRef = model.ObjectReference(d.domain + "/" + parts[0] + ".SP.SGCB")
-		case d.logRef == "" && len(parts) == 3 && parts[1] == "LG":
-			d.logRef = model.ObjectReference(d.domain + "/" + parts[0] + ".LG." + parts[2])
 		}
+	}
+	// A log goes by its own name, not by that of the control block writing it.
+	if logs, _ := t.c.Logs(ctx, d.domain); len(logs) > 0 {
+		d.logRef = logs[0]
 	}
 	if d.writeRef == "" && cfRef != "" {
 		d.writeRef, d.writeFC = cfRef, model.CF

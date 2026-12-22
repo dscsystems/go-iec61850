@@ -332,7 +332,7 @@ func newClientConn(ctx context.Context, raw net.Conn, opts Options) (*Conn, erro
 	var refused *session.RefusedError
 	if errors.As(err, &refused) {
 		// A refused association: the CPR carries the AARE saying why, or,
-		// from some servers (Triangle MicroWorks), an A-ABORT.
+		// from some servers, an A-ABORT.
 		if apdu, perr := presentation.ParseCPRUserData(refused.UserData); perr == nil {
 			if res, perr := acse.ParseAARE(apdu); perr == nil && !res.Accepted {
 				return nil, &RejectedError{Diagnostic: res.Diagnostic}
