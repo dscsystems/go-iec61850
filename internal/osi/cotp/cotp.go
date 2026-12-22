@@ -76,13 +76,20 @@ type Options struct {
 // DefaultTSAP is the transport selector used by common 61850 stacks.
 var DefaultTSAP = []byte{0x00, 0x01}
 
+// DefaultCallingTSAP and DefaultCalledTSAP are the default calling (local)
+// and called (remote) transport selectors sent in a COTP CR TPDU.
+var (
+	DefaultCallingTSAP = []byte{0x00, 0x01}
+	DefaultCalledTSAP  = []byte{0x00, 0x01}
+)
+
 // Connect performs the CR/CC handshake as the calling side.
 func Connect(rw io.ReadWriteCloser, opts Options) (*Conn, error) {
 	if opts.SrcTSAP == nil {
-		opts.SrcTSAP = DefaultTSAP
+		opts.SrcTSAP = DefaultCallingTSAP
 	}
 	if opts.DstTSAP == nil {
-		opts.DstTSAP = DefaultTSAP
+		opts.DstTSAP = DefaultCalledTSAP
 	}
 	if opts.TPDUSizeCode == 0 {
 		opts.TPDUSizeCode = 10 // 1024 octets
@@ -122,8 +129,12 @@ func (c *Conn) sendCR(sizeCode uint8) error {
 	b.Write(ref[:])
 	b.WriteByte(0) // class 0, no options
 	writeParam(&b, paramTPDUSize, []byte{sizeCode})
-	writeParam(&b, paramSrcTSAP, c.srcTSAP)
-	writeParam(&b, paramDstTSAP, c.dstTSAP)
+	if len(c.srcTSAP) > 0 {
+		writeParam(&b, paramSrcTSAP, c.srcTSAP)
+	}
+	if len(c.dstTSAP) > 0 {
+		writeParam(&b, paramDstTSAP, c.dstTSAP)
+	}
 	tpdu := b.Bytes()
 	tpdu[0] = byte(len(tpdu) - 1) // LI covers everything after the LI octet
 	return c.writeTPDU(tpdu)

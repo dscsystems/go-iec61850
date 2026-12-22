@@ -43,11 +43,31 @@ type Options struct {
 	ConnectTimeout time.Duration
 	// Logger receives protocol diagnostics; nil discards them.
 	Logger *slog.Logger
-	// Called and Calling, when non-empty, are the ACSE identities to address
-	// and to claim in the AARQ. Devices that check the called AP-title refuse
-	// an association that omits it.
+	// Called and Calling are the ACSE identities (AP-title, AE-qualifier,
+	// and optional invocation IDs) addressed and claimed in the AARQ.
+	// In plain associations, an empty Called or Calling defaults to
+	// DefaultCalledIdentity() / DefaultCallingIdentity(). In E2E mode they
+	// default to E2E.Peer and E2E.Local.AE.
 	Called  ACSEIdentity
 	Calling ACSEIdentity
+	// CalledPSelector and CallingPSelector are the presentation selectors
+	// sent in the CP PDU. Nil uses DefaultCalledPSelector /
+	// DefaultCallingPSelector ({0x00, 0x00, 0x00, 0x01}); a non-nil empty
+	// slice omits the selector.
+	CalledPSelector  []byte
+	CallingPSelector []byte
+	// CalledSSelector and CallingSSelector are the session selectors sent
+	// in the session CONNECT SPDU. Nil uses DefaultCalledSSelector /
+	// DefaultCallingSSelector ({0x00, 0x01}); a non-nil empty slice omits
+	// the selector.
+	CalledSSelector  []byte
+	CallingSSelector []byte
+	// CalledTSelector and CallingTSelector are the transport selectors
+	// (TSAPs) sent in the COTP CR TPDU. Nil uses DefaultCalledTSelector /
+	// DefaultCallingTSelector ({0x00, 0x01}); a non-nil empty slice omits
+	// the selector.
+	CalledTSelector  []byte
+	CallingTSelector []byte
 	// ApplicationContext is the application-context-name the AARQ
 	// proposes. The zero value, ContextMMS, is what most servers expect;
 	// ContextACSI is for a server that accepts only the IEC 61850 one.
@@ -82,6 +102,69 @@ type Options struct {
 // tlsConn is a TLS connection of any engine: crypto/tls or ossltls.
 type tlsConn interface {
 	ConnectionState() tls.ConnectionState
+}
+
+// Default ACSE and OSI selector parameters for client associations.
+var (
+	DefaultCalledAPTitle      = []uint32{1, 1, 1, 999, 1}
+	DefaultCalledAEQualifier  = int32(12)
+	DefaultCallingAPTitle     = []uint32{1, 1, 1, 999}
+	DefaultCallingAEQualifier = int32(12)
+
+	DefaultCalledPSelector  = presentation.DefaultCalledPSel
+	DefaultCallingPSelector = presentation.DefaultCallingPSel
+	DefaultCalledSSelector  = session.DefaultCalledSSEL
+	DefaultCallingSSelector = session.DefaultCallingSSEL
+	DefaultCalledTSelector  = cotp.DefaultCalledTSAP
+	DefaultCallingTSelector = cotp.DefaultCallingTSAP
+)
+
+// DefaultCalledIdentity returns a copy of the default called (remote) ACSE
+// identity sent by clients in plain associations.
+func DefaultCalledIdentity() ACSEIdentity {
+	ap := make([]uint32, len(DefaultCalledAPTitle))
+	copy(ap, DefaultCalledAPTitle)
+	return ACSEIdentity{
+		APTitle:     ap,
+		AEQualifier: DefaultCalledAEQualifier,
+		HasAEQual:   true,
+	}
+}
+
+// DefaultCallingIdentity returns a copy of the default calling (local) ACSE
+// identity sent by clients in plain associations.
+func DefaultCallingIdentity() ACSEIdentity {
+	ap := make([]uint32, len(DefaultCallingAPTitle))
+	copy(ap, DefaultCallingAPTitle)
+	return ACSEIdentity{
+		APTitle:     ap,
+		AEQualifier: DefaultCallingAEQualifier,
+		HasAEQual:   true,
+	}
+}
+
+type osiSelectors struct {
+	calledPSel, callingPSel []byte
+	calledSSel, callingSSel []byte
+	calledTSel, callingTSel []byte
+}
+
+func resolveSelector(v, def []byte) []byte {
+	if v == nil {
+		return def
+	}
+	return v
+}
+
+func resolveSelectors(opts Options) osiSelectors {
+	return osiSelectors{
+		calledPSel:  resolveSelector(opts.CalledPSelector, DefaultCalledPSelector),
+		callingPSel: resolveSelector(opts.CallingPSelector, DefaultCallingPSelector),
+		calledSSel:  resolveSelector(opts.CalledSSelector, DefaultCalledSSelector),
+		callingSSel: resolveSelector(opts.CallingSSelector, DefaultCallingSSelector),
+		calledTSel:  resolveSelector(opts.CalledTSelector, DefaultCalledTSelector),
+		callingTSel: resolveSelector(opts.CallingTSelector, DefaultCallingTSelector),
+	}
 }
 
 // ApplicationContext names the ACSE application context an association
@@ -277,8 +360,13 @@ func newClientConn(ctx context.Context, raw net.Conn, opts Options) (*Conn, erro
 		return raw.SetDeadline(time.Time{})
 	}
 
+	sels := resolveSelectors(opts)
+
 	// COTP handshake.
-	ct, err := cotp.Connect(raw, cotp.Options{})
+	ct, err := cotp.Connect(raw, cotp.Options{
+		SrcTSAP: sels.callingTSel,
+		DstTSAP: sels.calledTSel,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("mms: COTP connect: %w", err)
 	}
@@ -325,10 +413,17 @@ func newClientConn(ctx context.Context, raw net.Conn, opts Options) (*Conn, erro
 		}
 		auth = &acse.Auth{Mechanism: ap.MechanismName(), Value: val.Encode()}
 	}
+	called, calling := opts.Called, opts.Calling
+	if called.Empty() {
+		called = DefaultCalledIdentity()
+	}
+	if calling.Empty() {
+		calling = DefaultCallingIdentity()
+	}
 	aarq := acse.AARQAuth(EncodeInitiateRequest(init), auth,
-		opts.Called.toACSE(), opts.Calling.toACSE(), opts.ApplicationContext.acse())
-	cp := presentation.BuildCP(presentation.DefaultCallingPSel, presentation.DefaultCalledPSel, aarq)
-	cpaUserData, err := session.ConnectClient(ct, nil, nil, cp)
+		called.toACSE(), calling.toACSE(), opts.ApplicationContext.acse())
+	cp := presentation.BuildCP(sels.callingPSel, sels.calledPSel, aarq)
+	cpaUserData, err := session.ConnectClient(ct, sels.callingSSel, sels.calledSSel, cp)
 	var refused *session.RefusedError
 	if errors.As(err, &refused) {
 		// A refused association: the CPR carries the AARE saying why, or,
