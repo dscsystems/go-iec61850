@@ -272,6 +272,7 @@ a writable one.
 | Maximum outstanding requests | 10 (server); the client uses what the server grants |
 | Data structure nesting level | 5 proposed by the client, 10 by the server |
 | Application context | MMS; the ACSI context is accepted from a peer and proposed with `client.WithApplicationContext` |
+| Client addressing | AP-title 1.1.1.999.1 called, 1.1.1.999 calling; AE-qualifier 12; P-selector 00000001, S-selector 0001 and T-selector 0001 at both ends; each can be set or omitted with `client.WithAEIdentity`, `WithPSelectors`, `WithSSelectors` and `WithTSelectors` |
 | Presentation contexts | negotiated by identifier |
 | Object name scopes | domain-specific and VMD-specific; not association-specific |
 | Floating point | FLOAT32 and FLOAT64 |

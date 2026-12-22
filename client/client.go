@@ -244,7 +244,10 @@ func WithAProfile(cfg *aprofile.Config) Option { return func(o *mms.Options) { o
 
 // WithAEIdentity sets the called (remote) and calling (local) ACSE
 // identities (AP-title, AE-qualifier, and optional invocation IDs) of the
-// association.
+// association. Pass the zero mms.ACSEIdentity for either to keep the default
+// (mms.DefaultCalledIdentity, mms.DefaultCallingIdentity); pass
+// mms.OmitIdentity() to send none. With WithE2E the identities are mandatory:
+// both forms then stand for the AE titles of the E2E configuration.
 func WithAEIdentity(called, calling mms.ACSEIdentity) Option {
 	return func(o *mms.Options) { o.Called, o.Calling = called, calling }
 }

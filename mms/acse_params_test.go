@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"net"
+	"reflect"
 	"testing"
 	"time"
 
@@ -16,13 +17,13 @@ import (
 )
 
 type capturedHandshake struct {
-	srcTSAP, dstTSAP         []byte
-	hasSrcTSAP, hasDstTSAP   bool
-	callingSSEL, calledSSEL  []byte
-	hasCallingSSEL           bool
-	hasCalledSSEL            bool
-	callingPSel, calledPSel  []byte
-	areq                     acse.Request
+	srcTSAP, dstTSAP        []byte
+	hasSrcTSAP, hasDstTSAP  bool
+	callingSSEL, calledSSEL []byte
+	hasCallingSSEL          bool
+	hasCalledSSEL           bool
+	callingPSel, calledPSel []byte
+	areq                    acse.Request
 }
 
 func captureClientHandshake(t *testing.T, opts Options) capturedHandshake {
@@ -222,6 +223,31 @@ func TestClientCustomACSEAndSelectors(t *testing.T) {
 	}
 	if got := cap.areq.Calling.APTitle.String(); got != "1.2.3.5" || cap.areq.Calling.AEQualifier != 9 {
 		t.Errorf("calling AE = %s / %d, want 1.2.3.5 / 9", got, cap.areq.Calling.AEQualifier)
+	}
+}
+
+func TestClientOmitIdentity(t *testing.T) {
+	custom := ACSEIdentity{APTitle: []uint32{1, 2, 3, 4}}
+	tests := []struct {
+		name                    string
+		called, calling         ACSEIdentity
+		wantCalled, wantCalling ACSEIdentity
+	}{
+		{"both", OmitIdentity(), OmitIdentity(), ACSEIdentity{}, ACSEIdentity{}},
+		{"called only", OmitIdentity(), ACSEIdentity{}, ACSEIdentity{}, DefaultCallingIdentity()},
+		{"calling only", ACSEIdentity{}, OmitIdentity(), DefaultCalledIdentity(), ACSEIdentity{}},
+		{"AP-title without AE-qualifier", custom, custom, custom, custom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cap := captureClientHandshake(t, Options{Called: tt.called, Calling: tt.calling})
+			if got := identityFromACSE(cap.areq.Called); !reflect.DeepEqual(got, tt.wantCalled) {
+				t.Errorf("called identity = %+v, want %+v", got, tt.wantCalled)
+			}
+			if got := identityFromACSE(cap.areq.Calling); !reflect.DeepEqual(got, tt.wantCalling) {
+				t.Errorf("calling identity = %+v, want %+v", got, tt.wantCalling)
+			}
+		})
 	}
 }
 
