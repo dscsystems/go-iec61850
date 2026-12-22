@@ -253,7 +253,8 @@ also waits for the CommandTermination: a CommandTermination- fails with
 `Stage == "termination"` and its cause. The wait ends with `ctx`, or after
 `client.TerminationTimeout` when `ctx` has no deadline.
 
-Lower-level steps are also exposed: `Select`, `SelectWithValue`, `Cancel`,
+Lower-level steps are also exposed: `Select`, `SelectWithValue` (the next
+`Operate` uses that select instead of making its own), `Cancel`,
 and `WithModel(...)` to override the model. After writing a control
 structure directly, `c.LastApplError()` returns the server's diagnosis.
 
@@ -285,15 +286,16 @@ _ = c.RenameFile(ctx, "settings/new.xml", "settings/active.xml") // MMS fileRena
 ### Logs
 
 ```go
-entries, _ := c.QueryLogByTime(ctx, "ied1LD0/LLN0.LG.EventLog",
+logs, _ := c.Logs(ctx, "ied1LD0") // [ied1LD0/LLN0.EventLog]
+entries, _ := c.QueryLogByTime(ctx, "ied1LD0/LLN0.EventLog",
     time.Now().Add(-time.Hour), time.Now())
 for _, e := range entries {
     fmt.Println(e.EntryID, e.OccurrenceTime, e.Variables)
 }
-more, _ := c.QueryLogAfter(ctx, "ied1LD0/LLN0.LG.EventLog", t, lastEntryID)
+more, _ := c.QueryLogAfter(ctx, "ied1LD0/LLN0.EventLog", t, lastEntryID)
 
-st, _ := c.LogStatus(ctx, "ied1LD0/LLN0.LG.EventLog")      // entries, deletable
-n, _ := c.ClearLog(ctx, "ied1LD0/LLN0.LG.EventLog", time.Time{}, nil) // InitializeJournal
+st, _ := c.LogStatus(ctx, "ied1LD0/LLN0.EventLog")      // entries, deletable
+n, _ := c.ClearLog(ctx, "ied1LD0/LLN0.EventLog", time.Time{}, nil) // InitializeJournal
 ```
 
 ### Association

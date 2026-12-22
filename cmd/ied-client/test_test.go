@@ -66,3 +66,31 @@ func TestCmdTest(t *testing.T) {
 		t.Fatal("cmdTest reported failures (see output above)")
 	}
 }
+
+// TestDiscoverLog checks that the self-test queries the log, not the control
+// block writing it: the two have different names.
+func TestDiscoverLog(t *testing.T) {
+	m, err := scl.LoadModel("../../testdata/ed21_diverse.cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := server.New(m)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Serve(ln)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := client.Dial(ctx, ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	d := (&tester{c: c}).discover()
+	if _, err := c.QueryLogByTime(ctx, d.logRef, time.Now().Add(-time.Hour), time.Now()); err != nil {
+		t.Fatalf("query %q: %v", d.logRef, err)
+	}
+}

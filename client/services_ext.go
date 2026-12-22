@@ -45,7 +45,7 @@ func (c *Client) DeleteFile(ctx context.Context, name string) error {
 	return c.mc.FileDelete(ctx, name)
 }
 
-// LogStatus returns how many entries a log ("LD/LN.LG.LogName") holds, and
+// LogStatus returns how many entries a log ("LD/LN.LogName") holds, and
 // whether the server lets clients delete them (MMS ReportJournalStatus).
 func (c *Client) LogStatus(ctx context.Context, logRef model.ObjectReference) (mms.JournalStatus, error) {
 	domain, item := logRefToMMS(logRef)

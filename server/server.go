@@ -308,6 +308,7 @@ func (s *Server) buildSettingGroups() {
 		mgr.seedGroups(s.model.SettingGroups)
 		if declared != nil && declared.ActSG > 0 {
 			mgr.actSG = uint8(declared.ActSG)
+			mgr.sgcb.Attribute("ActSG").Value = mms.NewUint8(mgr.actSG)
 		}
 		s.sgs[ld.Name] = mgr
 	}

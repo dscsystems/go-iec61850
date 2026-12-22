@@ -93,3 +93,49 @@ func TestSettingGroups(t *testing.T) {
 	}
 	t.Logf("setting groups: edited g2 -> 1500, g1/g3 remain 500")
 }
+
+// TestSettingDeclaredOnce: SCL declares a setting under one functional
+// constraint, SG or SE, and the server serves it under both, so that it can
+// be edited and has an active value.
+func TestSettingDeclaredOnce(t *testing.T) {
+	for _, declared := range []model.FC{model.SG, model.SE} {
+		t.Run(declared.String(), func(t *testing.T) {
+			m := sgModel()
+			ld := m.Devices[0]
+			do := ld.Node("PTOC1").Object("OpDlTmms")
+			do.Attributes = []*model.DataAttribute{{Name: "setMag", FC: declared, Kind: mms.TypeStructure,
+				Children: []*model.DataAttribute{{Name: "i", FC: declared, Kind: mms.TypeInteger, Value: mms.NewInt32(500)}}}}
+			ld.Node("LLN0").SettingControl = &model.SettingControl{NumOfSGs: 3, ActSG: 2}
+			addr, _ := startServerWith(t, m)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			c := dialDemo(t, addr)
+
+			setting := model.ObjectReference("DEMOPROT/PTOC1.OpDlTmms.setMag.i")
+			sg, err := c.SettingGroups(ctx, "DEMOPROT/LLN0.SP.SGCB")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sg.ActSG != 2 {
+				t.Errorf("ActSG = %d, want the declared 2", sg.ActSG)
+			}
+			if err := sg.SelectEditSG(ctx, 3); err != nil {
+				t.Fatal(err)
+			}
+			if err := sg.SetEditValue(ctx, setting, mms.NewInt32(900)); err != nil {
+				t.Fatal(err)
+			}
+			if err := sg.ConfirmEdit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for group, want := range map[uint8]int32{1: 500, 3: 900} {
+				if err := sg.SelectActiveSG(ctx, group); err != nil {
+					t.Fatal(err)
+				}
+				if v, err := c.Read(ctx, setting, model.SG); err != nil || v.Int32() != want {
+					t.Errorf("group %d: %v (err %v), want %d", group, v, err, want)
+				}
+			}
+		})
+	}
+}

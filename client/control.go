@@ -29,6 +29,7 @@ type ControlObject struct {
 	mu         sync.Mutex
 	ctlNum     uint8 // control number of the current or last sequence
 	inSeq      bool  // a sequence is open, so ctlNum must be reused
+	selected   bool  // the open sequence was selected; the next Operate does not select again
 	ctlValSpec *mms.TypeSpec
 }
 
@@ -120,14 +121,18 @@ func (e *ControlError) Error() string {
 	if e.AddCause != model.AddCauseNone && e.AddCause != 0 {
 		return fmt.Sprintf("client: control %s failed: %s", e.Stage, e.AddCause)
 	}
+	if e.Err == nil {
+		return fmt.Sprintf("client: control %s failed: refused with no cause given", e.Stage)
+	}
 	return fmt.Sprintf("client: control %s failed: %v", e.Stage, e.Err)
 }
 
 func (e *ControlError) Unwrap() error { return e.Err }
 
 // Operate performs a complete control operation appropriate to the model:
-// for SBO models it selects first; for enhanced models it awaits the
-// CommandTermination, and a CommandTermination- fails the operation with
+// for SBO models it selects first, unless Select or SelectWithValue already
+// did, as servers may refuse a second select; for enhanced models it awaits
+// the CommandTermination, and a CommandTermination- fails the operation with
 // its AddCause. The wait ends with ctx, or after TerminationTimeout when
 // ctx has no deadline. value is the ctlVal (bool for SPC/DPC, numeric for
 // INC/APC).
@@ -136,7 +141,7 @@ func (co *ControlObject) Operate(ctx context.Context, value *mms.Value, opts ...
 	if p.hasModel {
 		co.model = p.forceModel
 	}
-	if co.model.HasSelect() {
+	if co.model.HasSelect() && !co.isSelected() {
 		if err := co.doSelect(ctx, value, p); err != nil {
 			return err
 		}
@@ -160,6 +165,7 @@ func (co *ControlObject) Select(ctx context.Context, opts ...ControlOption) erro
 		co.endSequence()
 		return &ControlError{Stage: "select", AddCause: model.AddCauseSelectFailed}
 	}
+	co.setSelected()
 	return nil
 }
 
@@ -185,6 +191,7 @@ func (co *ControlObject) doSelect(ctx context.Context, value *mms.Value, p *cont
 		co.endSequence()
 		return &ControlError{Stage: "select", Err: results[0], AddCause: co.lastApplError("SBOw", num)}
 	}
+	co.setSelected()
 	return nil
 }
 
@@ -276,8 +283,21 @@ func (co *ControlObject) beginSequence() uint8 {
 // whether that succeeded or failed, since a retry is a new sequence.
 func (co *ControlObject) endSequence() {
 	co.mu.Lock()
-	co.inSeq = false
+	co.inSeq, co.selected = false, false
 	co.mu.Unlock()
+}
+
+// setSelected records that the server granted the open sequence's select.
+func (co *ControlObject) setSelected() {
+	co.mu.Lock()
+	co.selected = true
+	co.mu.Unlock()
+}
+
+func (co *ControlObject) isSelected() bool {
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	return co.selected
 }
 
 // CtlNum returns the control number of the current or most recent control

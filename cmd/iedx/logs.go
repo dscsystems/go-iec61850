@@ -42,10 +42,8 @@ func (p *logsPanel) load(a *app) tea.Cmd {
 		}
 		var refs []model.ObjectReference
 		for _, ld := range lds {
-			found, _ := c.Browse(ctx, ld, client.ACSILCB)
-			for _, e := range found {
-				refs = append(refs, e.Ref)
-			}
+			found, _ := c.Logs(ctx, ld)
+			refs = append(refs, found...)
 		}
 		return logsLoadedMsg{refs}
 	}
