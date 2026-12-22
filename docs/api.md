@@ -115,6 +115,47 @@ tlsCfg, err := iec62351.ClientConfig(iec62351.Options{
 c, err := client.Dial(ctx, "192.168.10.5:3782", client.WithTLS(tlsCfg))
 ```
 
+#### Association addressing (AP-title, AE-qualifier, selectors)
+
+The client names both ends of the association in its connect request. Some
+devices refuse an association that omits these parameters or carries values
+other than the ones they are configured with, so take them from the device's
+SCL (`ConnectedAP/Address`) or its manual when the defaults are refused.
+
+| Parameter | Called (remote) | Calling (local) | Option |
+|---|---|---|---|
+| AP-title | 1.1.1.999.1 | 1.1.1.999 | `client.WithAEIdentity` |
+| AE-qualifier | 12 | 12 | `client.WithAEIdentity` |
+| P-selector | `00 00 00 01` | `00 00 00 01` | `client.WithPSelectors` |
+| S-selector | `00 01` | `00 01` | `client.WithSSelectors` |
+| T-selector | `00 01` | `00 01` | `client.WithTSelectors` |
+
+Each option takes the called value, then the calling one:
+
+```go
+c, err := client.Dial(ctx, addr,
+    client.WithAEIdentity(
+        mms.ACSEIdentity{APTitle: []uint32{1, 3, 9999, 23}, AEQualifier: 23, HasAEQual: true},
+        mms.ACSEIdentity{}),                   // zero value: the default
+    client.WithSSelectors([]byte{0, 2}, nil),  // nil: the default
+)
+```
+
+To leave a parameter out of the request, pass `mms.OmitIdentity()` for an
+identity or an empty non-nil slice (`[]byte{}`) for a selector.
+
+Versions up to v0.11.0 never sent an S-selector, and sent an AP-title and
+AE-qualifier only when the application set an identity. A device that accepted those requests and
+refuses the new defaults is reached as before with:
+
+```go
+client.WithAEIdentity(mms.OmitIdentity(), mms.OmitIdentity()),
+client.WithSSelectors([]byte{}, []byte{}),
+```
+
+With `client.WithE2E` the identities are mandatory and default to the AE
+titles of the E2E configuration; `mms.OmitIdentity()` does not remove them.
+
 #### IEC 62351-4 end-to-end security (native mode)
 
 Package `iec62351/e2e` implements the E2E application security of IEC

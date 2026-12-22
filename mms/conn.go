@@ -46,8 +46,9 @@ type Options struct {
 	// Called and Calling are the ACSE identities (AP-title, AE-qualifier,
 	// and optional invocation IDs) addressed and claimed in the AARQ.
 	// In plain associations, an empty Called or Calling defaults to
-	// DefaultCalledIdentity() / DefaultCallingIdentity(). In E2E mode they
-	// default to E2E.Peer and E2E.Local.AE.
+	// DefaultCalledIdentity() / DefaultCallingIdentity(); OmitIdentity()
+	// sends none. In E2E mode, where the identities are mandatory, both an
+	// empty and an omitted one stand for E2E.Peer and E2E.Local.AE.
 	Called  ACSEIdentity
 	Calling ACSEIdentity
 	// CalledPSelector and CallingPSelector are the presentation selectors
@@ -141,6 +142,25 @@ func DefaultCallingIdentity() ACSEIdentity {
 		AEQualifier: DefaultCallingAEQualifier,
 		HasAEQual:   true,
 	}
+}
+
+// OmitIdentity returns the identity that, as Options.Called or
+// Options.Calling, leaves the AP-title and AE-qualifier out of the AARQ
+// instead of sending the default ones. It is an ACSEIdentity with a non-nil
+// empty APTitle and nothing else set, following the convention of the
+// selectors. To send an AP-title alone, set APTitle and leave HasAEQual
+// false.
+func OmitIdentity() ACSEIdentity {
+	return ACSEIdentity{APTitle: []uint32{}}
+}
+
+// resolveIdentity returns def for an identity left unset, and id as it is
+// when it has contents or is OmitIdentity().
+func resolveIdentity(id ACSEIdentity, def func() ACSEIdentity) ACSEIdentity {
+	if id.Empty() && id.APTitle == nil {
+		return def()
+	}
+	return id
 }
 
 type osiSelectors struct {
@@ -413,13 +433,8 @@ func newClientConn(ctx context.Context, raw net.Conn, opts Options) (*Conn, erro
 		}
 		auth = &acse.Auth{Mechanism: ap.MechanismName(), Value: val.Encode()}
 	}
-	called, calling := opts.Called, opts.Calling
-	if called.Empty() {
-		called = DefaultCalledIdentity()
-	}
-	if calling.Empty() {
-		calling = DefaultCallingIdentity()
-	}
+	called := resolveIdentity(opts.Called, DefaultCalledIdentity)
+	calling := resolveIdentity(opts.Calling, DefaultCallingIdentity)
 	aarq := acse.AARQAuth(EncodeInitiateRequest(init), auth,
 		called.toACSE(), calling.toACSE(), opts.ApplicationContext.acse())
 	cp := presentation.BuildCP(sels.callingPSel, sels.calledPSel, aarq)
