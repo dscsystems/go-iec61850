@@ -74,6 +74,13 @@ type SPDU struct {
 	TimeToNextKey    int16
 	Payloads         []Payload
 
+	// APDUOnlyLength says that the APDU length of each payload element
+	// counts the APDU alone. By default it also counts the two octets of
+	// the length field itself, as libiec61850 writes it, and reads it from
+	// 1.6.3 on. Marshal writes the form this says, and Unmarshal sets it
+	// to the form it found.
+	APDUOnlyLength bool
+
 	// Signed and Encrypted say how the SPDU was protected. They are set by
 	// Unmarshal and ignored by Marshal, which protects an SPDU as its key
 	// says.
@@ -89,6 +96,7 @@ const (
 	tagSignature  = 0x85 // MAC or GCM tag after the user data
 	tagPadding    = 0xAF // padding before the signature
 	elementHeader = 6    // payload type, simulation, APPID, APDU length
+	lengthField   = 2    // the APDU length, which counts itself by default
 	gcmIVLen      = 12
 	gcmTagLen     = 16
 )
@@ -124,6 +132,9 @@ var (
 //	{ type(1) simulation(1) APPID(2) APDU length(2) APDU }...
 //	85 len MAC                     when signed or encrypted
 //
+// The APDU length counts its own two octets and the APDU, or the APDU
+// alone with s.APDUOnlyLength.
+//
 // A MAC covers everything before its tag. Encryption covers the payload
 // elements, with everything before them as additional authenticated data,
 // and puts the GCM tag in the trailer.
@@ -154,9 +165,13 @@ func Marshal(s *SPDU, key *Key, random io.Reader) ([]byte, error) {
 		}
 	}
 
+	counted := lengthField // octets the APDU length counts beside the APDU
+	if s.APDUOnlyLength {
+		counted = 0
+	}
 	userLen := 0
 	for _, p := range s.Payloads {
-		if len(p.APDU) > 0xFFFF {
+		if len(p.APDU)+counted > 0xFFFF {
 			return nil, fmt.Errorf("rsession: APDU of %d octets exceeds the 16-bit length", len(p.APDU))
 		}
 		userLen += elementHeader + len(p.APDU)
@@ -209,7 +224,7 @@ func Marshal(s *SPDU, key *Key, random io.Reader) ([]byte, error) {
 			sim = 1
 		}
 		b = append(b, byte(p.Type), sim, byte(p.AppID>>8), byte(p.AppID))
-		b = binary.BigEndian.AppendUint16(b, uint16(len(p.APDU)))
+		b = binary.BigEndian.AppendUint16(b, uint16(len(p.APDU)+counted))
 		b = append(b, p.APDU...)
 	}
 
@@ -243,9 +258,9 @@ func Marshal(s *SPDU, key *Key, random io.Reader) ([]byte, error) {
 // The session and common header lengths and the SPDU length are not
 // relied on, since implementations disagree on what they count; the
 // fields are read in order and every length that delimits data is bounds
-// checked. An element whose APDU length exceeds what remains by exactly
-// two octets is accepted, as libiec61850 writes one (it counts the length
-// field itself).
+// checked. The APDU lengths may count their own field or not, the same way
+// throughout an SPDU: the form in which the elements fill the user data
+// exactly is the one used, and SPDU.APDUOnlyLength reports it.
 //
 // The payloads alias b.
 func Unmarshal(b []byte, keys *KeyStore) (*SPDU, error) {
@@ -373,30 +388,55 @@ func Unmarshal(b []byte, keys *KeyStore) (*SPDU, error) {
 		}
 	}
 
+	payloads, err := splitPayloads(user, lengthField)
+	if err != nil || !knownTypes(payloads) {
+		// Both forms can fit by coincidence, so one that yields unknown
+		// payload types gives way to one that does not.
+		alone, aloneErr := splitPayloads(user, 0)
+		switch {
+		case aloneErr == nil && (err != nil || knownTypes(alone)):
+			payloads, s.APDUOnlyLength = alone, true
+		case err != nil:
+			return nil, aloneErr
+		}
+	}
+	s.Payloads = payloads
+	return s, nil
+}
+
+// splitPayloads reads the payload elements of user, whose APDU lengths
+// count counted octets beside the APDU. The elements must fill user.
+func splitPayloads(user []byte, counted int) ([]Payload, error) {
+	var out []Payload
 	for off := 0; off < len(user); {
 		if len(user)-off < elementHeader {
 			return nil, fmt.Errorf("%w: truncated payload element", ErrMalformed)
 		}
 		h := user[off : off+elementHeader]
-		p := Payload{
+		off += elementHeader
+		length := int(binary.BigEndian.Uint16(h[4:6]))
+		n, rest := length-counted, len(user)-off
+		if n < 0 || n > rest {
+			return nil, fmt.Errorf("%w: APDU length %d, %d octets remain", ErrMalformed, length, rest)
+		}
+		out = append(out, Payload{
 			Type:       PayloadType(h[0]),
 			Simulation: h[1] != 0,
 			AppID:      binary.BigEndian.Uint16(h[2:4]),
-		}
-		n := int(binary.BigEndian.Uint16(h[4:6]))
-		off += elementHeader
-		rest := len(user) - off
-		if n > rest {
-			if n != rest+2 {
-				return nil, fmt.Errorf("%w: APDU of %d octets, %d remain", ErrMalformed, n, rest)
-			}
-			n = rest
-		}
-		p.APDU = user[off : off+n]
+			APDU:       user[off : off+n],
+		})
 		off += n
-		s.Payloads = append(s.Payloads, p)
 	}
-	return s, nil
+	return out, nil
+}
+
+func knownTypes(ps []Payload) bool {
+	for _, p := range ps {
+		if p.Type < PayloadTunnelled || p.Type > PayloadManagement {
+			return false
+		}
+	}
+	return true
 }
 
 func lookupKey(keys *KeyStore, id uint32) *Key { return keys.lookup(id) }

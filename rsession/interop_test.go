@@ -80,12 +80,18 @@ func runPeer(t *testing.T, ctx context.Context, bin string, args ...string) (str
 	return string(out), err
 }
 
-// libiec61850 publishes: unsecured, HMAC-SHA256-128, AES-GCM. It writes
-// HMAC-SHA256-256 with a 16 in the length octet before a 32-octet MAC,
-// which no receiver can parse, so that mode is only tested the other way.
+// beforeLibiec163 says that the peer is built from libiec61850 1.6.2 or
+// earlier (interop/run.sh finds out), whose receiver expects an APDU
+// length that does not count its own field.
+func beforeLibiec163() bool { return os.Getenv("IEC61850_C_RSESSION_BEFORE_163") != "" }
+
+// libiec61850 publishes: unsecured, HMAC-SHA256, AES-GCM. Before 1.6.3 it
+// writes HMAC-SHA256-256 with a 16 in the length octet before a 32-octet
+// MAC, which no receiver can parse, so that mode is skipped.
 var fromLibiec = []mode{
 	{"unsecured", nil},
 	{"HMAC-SHA256-128", &rsession.Key{Material: key16, Sig: rsession.SigHMACSHA256_128}},
+	{"HMAC-SHA256-256", &rsession.Key{Material: key32, Sig: rsession.SigHMACSHA256_256}},
 	{"AES-128-GCM", &rsession.Key{Material: key16, Sec: rsession.SecAES128GCM}},
 	{"AES-256-GCM", &rsession.Key{Material: key32, Sec: rsession.SecAES256GCM}},
 }
@@ -103,6 +109,9 @@ func TestInteropGOOSEFromLibiec(t *testing.T) {
 	bin := peerBinary(t)
 	for _, m := range fromLibiec {
 		t.Run(m.name, func(t *testing.T) {
+			if m.name == "HMAC-SHA256-256" && beforeLibiec163() {
+				t.Skip("libiec61850 before 1.6.3 encodes it malformed")
+			}
 			cfg := config(m)
 			cfg.Listen = "127.0.0.1:0"
 			s, err := rsession.Open(cfg)
@@ -153,6 +162,7 @@ func TestInteropGOOSEToLibiec(t *testing.T) {
 			waitFor(t, out, "listening")
 
 			cfg := config(m)
+			cfg.APDUOnlyLength = beforeLibiec163()
 			cfg.Remote = fmt.Sprintf("127.0.0.1:%d", port)
 			s, err := rsession.Open(cfg)
 			if err != nil {
@@ -195,6 +205,9 @@ func TestInteropSVFromLibiec(t *testing.T) {
 	bin := peerBinary(t)
 	for _, m := range fromLibiec {
 		t.Run(m.name, func(t *testing.T) {
+			if m.name == "HMAC-SHA256-256" && beforeLibiec163() {
+				t.Skip("libiec61850 before 1.6.3 encodes it malformed")
+			}
 			cfg := config(m)
 			cfg.Listen = "127.0.0.1:0"
 			s, err := rsession.Open(cfg)
@@ -243,6 +256,7 @@ func TestInteropSVToLibiec(t *testing.T) {
 			waitFor(t, out, "listening")
 
 			cfg := config(m)
+			cfg.APDUOnlyLength = beforeLibiec163()
 			cfg.Remote = fmt.Sprintf("127.0.0.1:%d", port)
 			s, err := rsession.Open(cfg)
 			if err != nil {

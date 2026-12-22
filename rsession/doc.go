@@ -45,9 +45,11 @@
 //     Unmarshal.
 //   - SPDU length counts the octets after the field. No receiver checks
 //     it.
-//   - APDU length is the length of the APDU, as Wireshark reads it.
-//     libiec61850 writes two more; Unmarshal accepts that on the last
-//     element.
+//   - APDU length counts the two octets of the length field and the
+//     APDU, as libiec61850 writes it, and reads it from 1.6.3 on.
+//     libiec61850 up to 1.6.2 and Wireshark read it as the length of the
+//     APDU alone; Config.APDUOnlyLength sends that. Unmarshal accepts
+//     both.
 //   - A MAC covers the SPDU from its first octet (the transport header)
 //     to the signature tag, as libiec61850 computes it. HMAC-SHA256-80,
 //     -128 and -256 and the HMAC-SHA3 variants are implemented; the
@@ -58,9 +60,9 @@
 //     either signs or encrypts: GCM already authenticates, and
 //     libiec61850's layout for both is not verifiable.
 //
-// The encoding is checked against libiec61850 1.6 in both directions for
+// The encoding is checked against libiec61850 1.6.3 in both directions for
 // GOOSE and SV, unsecured, HMAC-SHA256-128/256 and AES-128/256-GCM (see
-// interop/). libiec61850's own HMAC-SHA256-256 SPDUs carry a length octet
-// of 16 before a 32-octet MAC; no receiver can take them, this one
-// included.
+// interop/). The HMAC-SHA256-256 SPDUs of libiec61850 before 1.6.3 carry a
+// length octet of 16 before a 32-octet MAC; no receiver can take them,
+// this one included.
 package rsession

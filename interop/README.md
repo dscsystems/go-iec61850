@@ -37,18 +37,21 @@ green. This harness builds libiec61850 and supplies those variables.
 ## Run locally
 
 ```sh
-bash interop/run.sh          # clones + builds libiec61850 v1.6.2, runs both directions
+bash interop/run.sh          # clones + builds libiec61850 v1.6.3, runs both directions
 LIBIEC61850_REF=v1.5 bash interop/run.sh
 ```
 
 The build is cached under `.interop-work/` (git-ignored).
 
 The version is pinned to a release tag; `v1.6` is a branch upstream and
-moves. libiec61850 1.6.3 changed how it reads the APDU length of an
-R-GOOSE/R-SV payload element: it now counts the two octets of the length
-field itself, as its sender always did. This library sends the length of
-the APDU alone, which 1.6.2 and earlier expect, so 1.6.3 does not receive
-R-GOOSE or R-SV from it. The other direction works with both.
+moves. To change the version, remove the cache or set `WORK` to another
+directory.
+
+libiec61850 1.6.3 changed how it reads the APDU length of an R-GOOSE/R-SV
+payload element: it now counts the two octets of the length field itself,
+as its sender always did. This library sends that form by default. With an
+older libiec61850 the suite sends the other one
+(`rsession.Config.APDUOnlyLength`), the only one 1.6.2 and earlier receive.
 
 ## Run in Docker
 
@@ -88,7 +91,7 @@ pull request.
 | Service tracking kept by the server, compared with libiec61850's (values and reports) | n/a | n/a |
 | R-GOOSE, R-SV: unsecured (C publishes) | ✓ | |
 | R-GOOSE, R-SV: HMAC-SHA256-128 | ✓ | ✓ |
-| R-GOOSE, R-SV: HMAC-SHA256-256 (libiec61850's own encoding is malformed) | | ✓ |
+| R-GOOSE, R-SV: HMAC-SHA256-256 (libiec61850's own encoding is malformed before 1.6.3) | ✓ | ✓ |
 | R-GOOSE, R-SV: AES-128-GCM, AES-256-GCM | ✓ | ✓ |
 | MMS over TLS, IEC 62351-3 profile, mutual authentication | ✓ | ✓ |
 | GDOI registration (ECDSA, RSA, PSK) decrypted and dissected by Wireshark | n/a | n/a |
@@ -122,7 +125,7 @@ and covered by the unit tests; it has no interop assertion yet.
 
 ## Edition 2.1
 
-This suite exercises the Edition 2 wire formats against libiec61850 v1.6.2,
+This suite exercises the Edition 2 wire formats against libiec61850 v1.6.3,
 which implements Edition 2 and the R-GOOSE/R-SV profiles. It is not an
 Edition 2.1 conformance suite: it tests that the two stacks interoperate,
 not that either is conformant.

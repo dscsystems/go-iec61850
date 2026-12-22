@@ -18,7 +18,7 @@ jobs:
       - name: Run bidirectional interop
         run: bash interop/run.sh
         env:
-          LIBIEC61850_REF: v1.6.2 # a tag: v1.6 is a branch and moves
+          LIBIEC61850_REF: v1.6.3 # a tag: v1.6 is a branch and moves
 
   # IEC 61850 both ways against the otfabric/mms-interop adapter images
   # (libiec61850, iec61850bean, iec61850-rust), pinned by digest.
